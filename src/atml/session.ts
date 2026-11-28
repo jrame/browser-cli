@@ -20,6 +20,8 @@ export class AtmlSession {
   private _numbers = new Map<string, Target>();
   private _named = new Map<string, Target>();
   private _ambiguous = new Set<string>();
+  // Aliases of purged identities: plain strings, so they retain no frames.
+  private _retired = new Set<string>();
 
   constructor(private _page: playwright.Page, private _testIdAttribute: string) {}
 
@@ -28,6 +30,7 @@ export class AtmlSession {
     if (this._ambiguous.has(target)) throw new Error(`Ambiguous ATML target ${target}; use its numeric : reference.`);
     const entry = this._numbers.get(target) || this._named.get(target);
     if (!entry) {
+      if (this._retired.has(target)) throw new Error(`ATML ref ${target} is stale. Try capturing a new snapshot.`);
       if (target.startsWith(':')) throw new Error(`Unknown ATML ref ${target}. Try capturing a new snapshot.`);
       return;
     }
@@ -109,6 +112,7 @@ export class AtmlSession {
       return result;
     };
     const ids = count('id');
+    this._purge(nodes, owners);
     this._named.clear();
     this._ambiguous.clear();
     for (const [value, total] of ids) {
@@ -141,5 +145,21 @@ export class AtmlSession {
       }
     }
     return renderAtml(tree, refs, depth, { testIdAttribute: this._testIdAttribute, keepTags, keepAttrs });
+  }
+
+  // Drop identities whose frame is detached or whose document was replaced in
+  // a frame captured now. Frames outside a scoped capture keep their entries.
+  private _purge(nodes: AtmlNode[], owners: WeakMap<AtmlNode, playwright.Frame>): void {
+    const documents = new Map<playwright.Frame, string>();
+    for (const node of nodes) {
+      if (node.documentId) documents.set(owners.get(node)!, node.documentId);
+    }
+    for (const [key, entry] of this._identities) {
+      const current = documents.get(entry.frame);
+      if (!entry.frame.isDetached() && (current === undefined || current === entry.documentId)) continue;
+      this._identities.delete(key);
+      this._numbers.delete(entry.alias);
+      this._retired.add(entry.alias);
+    }
   }
 }
