@@ -54,6 +54,51 @@ test('merges inline elements and adjacent text nodes under a kept counter', () =
   expect(renderAtml(counter, refs)).toBe(':1 data-testid=todo-count\n  strong\n    : 1\n  :  item left');
 });
 
+test('renders field history headers and separate body lines inside a table cell', () => {
+  // Mirror the extracted cell from fixtures/field-history.html. Source
+  // indentation surrounds each NBSP between the three inline header spans.
+  const entry = (author: string, action: string, lines: string[]): AtmlNode => flatten([
+    flatten([
+      { tag: 'span', children: [text(author)] },
+      text('\n\t\t\t\u00a0\n\t\t\t'),
+      { tag: 'span', children: [text(action)] },
+      text('\n\t\t\t\u00a0\n\t\t\t'),
+      { tag: 'span', children: [text('No')] },
+    ]),
+    ...lines.map(line => flatten([text(line)])),
+  ]);
+  const cell: AtmlNode = {
+    tag: 'td', kept: true, classes: ['field'], children: [
+      entry('ggg', 'A1', [' BLABLA 1']),
+      entry('ggg', 'A2', ['CLA', 'New']),
+      entry('LLLLL', 'A3', ['Blabla3']),
+    ],
+  };
+
+  expect(render(cell)).toBe([
+    'td .field',
+    '  div',
+    '    : ggg A1 No',
+    '    : BLABLA 1',
+    '  div',
+    '    : ggg A2 No',
+    '    : CLA',
+    '    : New',
+    '  div',
+    '    : LLLLL A3 No',
+    '    : Blabla3',
+  ].join('\n'));
+  expect(render(cell, 1)).toBe('td .field');
+  expect(render(cell, 2)).toBe('td .field\n  div\n  div\n  div');
+});
+
+test('retains explicit NBSP separators between flattened inline fragments', () => {
+  const span = (value: string): AtmlNode => ({ tag: 'span', children: [text(value)] });
+  expect(render(flatten([span('First'), text('\n\t\u00a0\n\t'), span('Second')]))).toBe(': First Second');
+  expect(render(flatten([span('First'), span('\u00a0\u00a0'), span('Second')]))).toBe(': First  Second');
+  expect(render(flatten([span('Bon'), span('jour')]))).toBe(': Bonjour');
+});
+
 test('keeps nested references and block boundaries inside flattened inline wrappers', () => {
   const children: AtmlNode[] = [{ tag: 'span', children: [
     text('Avant '), element('button', 'action', [text('Go')]), text(' après'),

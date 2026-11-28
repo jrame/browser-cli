@@ -143,10 +143,11 @@ export function extractAtmlDom(root: Element, options: DomOptions, register: (el
       const extracted = visit(child);
       if (extracted) result.children!.push(extracted);
     }
-    // Match JS trim(), including NBSP, only on whitespace-only boundary nodes.
-    // Interior whitespace and whitespace around actual text remain untouched.
-    while (result.children!.length && result.children![0].text !== undefined && !result.children![0].text!.trim()) result.children!.shift();
-    while (result.children!.length && result.children![result.children!.length - 1].text !== undefined && !result.children![result.children!.length - 1].text!.trim()) result.children!.pop();
+    // Drop source indentation at boundaries, but retain explicit NBSP spacers,
+    // including a span whose only content is &nbsp;.
+    const indentation = (node: AtmlNode) => node.text !== undefined && !node.text.trim() && !node.text.includes('\u00a0');
+    while (result.children!.length && indentation(result.children![0])) result.children!.shift();
+    while (result.children!.length && indentation(result.children![result.children!.length - 1])) result.children!.pop();
     return result;
   };
   return visit(root) || { children: [] };

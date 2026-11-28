@@ -506,6 +506,26 @@ test('non-interactive counters merge text without a ref and remain targetable by
   expect(JSON.parse(await cli.run('snapshot', 'default', counter, '--inline', '--json')).snapshot).toBe('data-testid=todo-count\n  : 2 items left');
 });
 
+test('field history HTML renders headers and separate body lines inside a table cell', async ({ cli }) => {
+  await cli.open(fs.readFileSync(path.join(__dirname, 'fixtures', 'field-history.html'), 'utf8'));
+  const snapshot = JSON.parse(await cli.run('snapshot', 'default', 'td.field', '--inline', '--json')).snapshot;
+  expect(snapshot).toBe([
+    'td .field',
+    '  div',
+    '    : ggg Action A No',
+    '    : BLABLA 1',
+    '  div',
+    '    : ggg Action B No',
+    '    : CLA',
+    '    : New',
+    '  div',
+    '    : LLLLL Action C No',
+    '    : Blabla3',
+  ].join('\n'));
+  expect(JSON.parse(await cli.run('snapshot', 'default', 'td.field', '--depth=2', '--inline', '--json')).snapshot)
+    .toBe('td .field\n  div\n  div\n  div');
+});
+
 test('keeps header and footer by default while flattening plain list items', async ({ cli }) => {
   await cli.open('<header id="top">Accueil</header><main><ul><li>Premier</li><li id="second">Deuxième<button id="action">Go</button><ul><li>Enfant</li></ul></li></ul></main><footer>Fin</footer>');
   const snapshot = JSON.parse(await cli.run('snapshot', 'default', '--inline', '--json')).snapshot;
@@ -530,7 +550,7 @@ test('text boundaries follow the historical inline tag list regardless of CSS di
 test('Monaco spans preserve code, non-breaking spaces and separate block lines', async ({ cli }) => {
   await cli.open('<div><div class="view-line"><span><span class="mtk18">import</span><span class="mtk1">&nbsp;</span><span class="mtk1 squiggly-inline-unnecessary">sys</span></span></div><div class="view-line"><span><span class="mtk18">import</span><span class="mtk1">&nbsp;&nbsp;</span><span class="mtk1">math</span></span></div></div><button id="special"><span>&nbsp;&nbsp;Été &amp; </span><strong>&lt;code&gt;</strong><span> &quot;你好&quot; \\ fin&nbsp;&nbsp;</span></button>');
   const snapshot = await cli.run('snapshot', 'default', '--inline', '--raw');
-  expect(snapshot).toContain(': importsys\n: importmath');
+  expect(snapshot).toContain(': import sys\n: import  math');
   expect(snapshot).toContain(':special button\n  :   Été & <code> "你好" \\ fin');
   expect(snapshot).not.toContain('mtk18');
 });

@@ -30,6 +30,11 @@ export function renderAtml(tree: AtmlNode, refs: WeakMap<AtmlNode, string>, dept
   const renderChildren = (children: AtmlNode[], indent: number, keptParent = false): void => {
     if (depth !== undefined && indent > depth) return;
     const prefix = '  '.repeat(indent - 1);
+    // Repeated multi-line containers delimit records. Preserve that grouping
+    // without emitting a div for every individual line or layout wrapper.
+    const groups = children.filter(child => !child.kept && child.tag === 'div' && child.block !== false &&
+      (child.children || []).filter(nested => nested.tag === 'div' && nested.block !== false).length >= 2);
+    const grouped = new Set(groups.length > 1 ? groups : []);
     let accumulatedText = '';
     const flush = (beforeKeptNode = false) => {
       const normalized = keptParent
@@ -40,20 +45,24 @@ export function renderAtml(tree: AtmlNode, refs: WeakMap<AtmlNode, string>, dept
     };
     const visit = (child: AtmlNode, insideInline = false): void => {
       if (child.text !== undefined) {
-        if (keptParent || insideInline || hasText(child.text)) accumulatedText += child.text;
+        if (!hasText(child.text) && child.text.includes('\u00a0')) {
+          // NBSP is explicit content; surrounding ASCII whitespace is source
+          // indentation, not additional separators between inline fragments.
+          accumulatedText += child.text.replace(/[ \t\n\r\f\v]+/gu, '');
+        } else if (keptParent || insideInline || hasText(child.text)) accumulatedText += child.text;
       } else if (!child.kept && inlineTags.has(child.tag || '')) {
         // Flatten inline wrappers in place, retaining boundaries and references
         // belonging to any kept descendants instead of extracting only text.
         for (const nested of child.children || []) visit(nested, true);
       } else {
         flush(!!child.kept);
-        render(child, indent);
+        render(child, indent, grouped.has(child));
       }
     };
     for (const child of children) visit(child);
     flush();
   };
-  const render = (node: AtmlNode, indent: number): void => {
+  const render = (node: AtmlNode, indent: number, preserveGroup = false): void => {
     if (depth !== undefined && indent > depth) return;
     // Depth remains one-based; displayed indentation starts at column zero.
     const prefix = '  '.repeat(indent - 1);
@@ -63,7 +72,8 @@ export function renderAtml(tree: AtmlNode, refs: WeakMap<AtmlNode, string>, dept
     }
     const children = node.children || [];
     if (!node.kept) {
-      renderChildren(children, indent);
+      if (preserveGroup) lines.push(prefix + node.tag);
+      renderChildren(children, indent + (preserveGroup ? 1 : 0));
       return;
     }
 
