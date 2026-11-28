@@ -48,6 +48,7 @@ async function runCli(args: string[], env: Record<string, string> = {}): Promise
         ...env,
       },
       cwd: test.info().outputPath(),
+      windowsHide: true,
     });
 
     childProcess.stdout?.on('data', (data) => {

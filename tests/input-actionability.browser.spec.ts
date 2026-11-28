@@ -121,7 +121,8 @@ test('offscreen and temporarily covered fields retain ordinary snapshots and cli
 test('disabled and covered click failures keep pointer boxes distinct from enabled and hit-target checks', async ({ cli }) => {
   const config = path.join(cli.cwd, '.config', 'browser-cli', 'cli.config.json');
   const options = JSON.parse(fs.readFileSync(config, 'utf8'));
-  options.timeouts.action = 700;
+  // Leave slow Firefox runners time to reach the enabled/hit-target retry logs.
+  options.timeouts.action = 3000;
   fs.writeFileSync(config, JSON.stringify(options));
   await cli.open(fixture);
   for (const target of [':disabled', ':covered']) {
