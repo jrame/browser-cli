@@ -5,15 +5,16 @@
   "description": "Browser CLI with URL-filtered ATML snapshots and compact element references",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/microsoft/playwright-cli.git"
+    "url": "git+https://github.com/jrame/browser-cli.git"
   },
-  "homepage": "https://playwright.dev",
+  "homepage": "https://github.com/jrame/browser-cli#readme",
+  "bugs": {
+    "url": "https://github.com/jrame/browser-cli/issues"
+  },
   "engines": {
     "node": ">=20"
   },
-  "author": {
-    "name": "Microsoft Corporation"
-  },
+  "author": "jrame",
   "license": "Apache-2.0",
   "scripts": {
     "build": "node scripts/prepare-engine.cjs",
@@ -21,7 +22,7 @@
     "verify:release": "node scripts/verify-release.cjs",
     "test": "playwright test",
     "test:unit": "playwright test --project=unit",
-    "test:browser": "playwright test tests/browser.spec.ts tests/legacy.browser.spec.ts",
+    "test:browser": "playwright test tests/browser.spec.ts",
     "test:types": "node .upstream/playwright/node_modules/typescript/bin/tsc --noEmit -p .upstream/playwright --pretty false",
     "browser": "node browser.js",
     "patch:update": "node scripts/update-engine-patch.cjs"

@@ -101,6 +101,21 @@ browser snapshot default --filename=page.atml
 browser close default
 ```
 
+### Output options at a glance
+
+| Option | Effect | Notes |
+|---|---|---|
+| *(none)* | Saves the snapshot to `.logs/browser-cli/*.atml` and prints `ok` + the path | `find` prints inline by default |
+| `--inline` | Prints the snapshot instead of saving it | Cannot be combined with `--filename`, except for `run-code` |
+| `--filename=<file>` | Writes the artifact to this file | For `run-code`, the JavaScript **input** file |
+| `--format=atml\|yaml` | Snapshot format | Also applies to automatic snapshots after actions |
+| `--depth=<n>` | Limits snapshot depth (1-based) | Combine with a target: `snapshot default '#form' --depth=2` |
+| `--json` | JSON envelope (upstream response mode) | `run-code`: `{ result, snapshot }` |
+| `--raw` | Raw upstream response | Code logs are saved but not linked |
+| `--then <command>` | Runs another command afterwards, same session | Stops at the first failure; one final snapshot |
+| `--` | Ends option and chain parsing | `browser type default -- --then` types `--then` |
+| `--atml-config=<file>` | Snapshot filters from another TOML file | Does not change the navigation allowlist |
+
 Chain commands on one line with `--then`:
 
 ```powershell
@@ -285,6 +300,8 @@ setting) or using an empty list blocks all pages except `about:blank`.
 Patterns require HTTP(S), an
 exact host and optional path wildcards, without credentials, queries or fragments.
 Scheme, host, default ports and dot segments are normalized before matching.
+`https://example.com/app/**` matches `/app/` and everything below it, but not `/app`
+nor `/app-admin`; list `https://example.com/app` separately if needed.
 
 Chromium/Chrome enforce the list for links, redirects, popups, iframes and
 JavaScript navigation before requests are sent. Subresources and API calls are

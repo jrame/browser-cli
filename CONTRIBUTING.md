@@ -1,45 +1,35 @@
 # Contributing
 
-[Playwright CLI sources](https://github.com/microsoft/playwright/tree/main/packages/playwright/src/mcp/terminal) are located in the [Playwright monorepo](https://github.com/microsoft/playwright).
+`browser` is a fork of [microsoft/playwright-cli](https://github.com/microsoft/playwright-cli).
+Report issues and open pull requests in
+[jrame/browser-cli](https://github.com/jrame/browser-cli), not upstream.
 
-### Clone
+## Build
 
-```bash
-git clone https://github.com/microsoft/playwright
-cd playwright
-npm i
-```
-
-### Build
+Requires Node.js 20 or newer, npm and Git.
 
 ```bash
-npm run watch
+npm ci
+npm run build
+node .artifacts/playwright-core/cli.js install chromium firefox
 ```
 
-### Run
+## Change code
+
+- ATML modules live in `src/atml/`; edit them directly.
+- Engine changes live in `patches/playwright/`. Edit the files under
+  `.upstream/playwright/`, run `npm run patch:update`, then `npm run build`.
+
+## Test
 
 ```bash
-npm run playwright-cli open example.com -- --headed
+npm run test:unit
+npm test
+npm run test:types
+node scripts/verify-clean-build.cjs
 ```
 
-### Test
+## Commits
 
-```bash
-npm run test-playwright-cli
-```
-
-## Contributor License Agreement
-
-This project welcomes contributions and suggestions.  Most contributions require you to agree to a
-Contributor License Agreement (CLA) declaring that you have the right to, and actually do, grant us
-the rights to use your contribution. For details, visit https://cla.opensource.microsoft.com.
-
-When you submit a pull request, a CLA bot will automatically determine whether you need to provide
-a CLA and decorate the PR appropriately (e.g., status check, comment). Simply follow the instructions
-provided by the bot. You will only need to do this once across all repos using our CLA.
-
-### Code of Conduct
-
-This project has adopted the [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/).
-For more information see the [Code of Conduct FAQ](https://opensource.microsoft.com/codeofconduct/faq/) or
-contact [opencode@microsoft.com](mailto:opencode@microsoft.com) with any additional questions or comments.
+Use semantic messages: `label(scope): description`, with `fix`, `feat`,
+`chore`, `docs`, `test` or `devops`.

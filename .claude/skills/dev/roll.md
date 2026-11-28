@@ -1,47 +1,62 @@
-# How to roll Playwright dependency
+# How to roll the Playwright engine
+
+The engine is built from pinned Playwright sources plus the fork's patch.
+Three pins must always agree: `package.json` (`playwright`, `playwright-core`,
+`@playwright/test`), `upstream.json` (`playwright.version` and
+`playwright.commit`) and `package-lock.json`.
 
 ## Steps
 
-1. **Obtain latest Playwright version**
-  `npm info playwright@next version`
-
-2. **Update Playwright packages** in `package.json`:
-   - Update `playwright` and `playwright-core` (dependencies) and `@playwright/test` (devDependency) to the target version.
-   - Run `npm install` to update `package-lock.json`.
-   - Verify with `npm ls playwright-core` that the root `playwright-core` actually rolled — it is pinned directly in `package.json` and is what `playwright-cli.js` runs; forgetting it leaves the CLI on the old version while tests pass against the new `@playwright/test`.
-
-3. **Run the update script** to sync skills and README:
+1. **Pick the target version and its commit.**
    ```bash
-   node scripts/update.js
+   npm info playwright@next version
+   npm view playwright-core@<version> gitHead
    ```
-   This script:
-   - Runs `node playwright-cli.js install --skills` to regenerate skills from the new Playwright version.
-   - Copies the generated skills from `.claude/skills/playwright-cli/` into `skills/playwright-cli/`.
-   - Cleans up the generated `.claude/skills/` directory.
+   `gitHead` is the Playwright commit the alpha was published from.
 
-3. **Update README.md** with relevant changes from the updated skill at `skills/playwright-cli/SKILL.md`. Compare the skill file with the README and update any sections that are out of date (commands, flags, default behaviors, examples).
+2. **Update the pins.**
+   - `package.json`: set `playwright`, `playwright-core` and `@playwright/test`
+     to `<version>`, then run `npm install` to update `package-lock.json`.
+   - `upstream.json`: set `playwright.version` to `<version>` and
+     `playwright.commit` to the `gitHead` value.
+   - Optionally update `upstream.json` `cli` to the matching
+     microsoft/playwright-cli commit (reference only).
+   - Check with `npm ls playwright-core`: the build refuses to run when the
+     installed `playwright-core` differs from `upstream.json`.
 
-4. **Verify** the CLI works:
+3. **Rebuild the source cache.** `prepare-engine.cjs` refuses an existing
+   checkout at another commit, so remove `.upstream/playwright` first, then:
    ```bash
-   node playwright-cli.js --help
-   ```
-
-5. **Test** the CLI:
-   ```bash
-   npm run test
+   npm run build
    ```
 
-5. **Create a branch and commit**:
-   - Branch name: `roll_<version>` (e.g. `roll_214`)
-   - Commit message: `chore: roll Playwright to <version>`
-   - do not add Co-Authored-By
+4. **If the patch does not apply,** apply it with conflicts in
+   `.upstream/playwright` (`git apply --3way ../../patches/playwright/0001-browser-atml.patch`),
+   resolve them, then regenerate it and rebuild:
+   ```bash
+   npm run patch:update
+   npm run build
+   ```
+
+5. **Verify.**
+   ```bash
+   node browser.js --help
+   npm run test:types
+   npm test
+   node scripts/verify-clean-build.cjs
+   ```
+
+6. **Commit on a branch.**
+   - Branch: `roll-<version>`
+   - Message: `chore(deps): roll Playwright to <version>`
+   - Do not add Co-Authored-By.
 
 ## Key files
 
 | File | Role |
 |---|---|
-| `package.json` | Playwright version pins (`playwright`, `@playwright/test`) |
-| `playwright-cli.js` | CLI entry point — requires Playwright's program module |
-| `scripts/update.js` | Automation script for syncing skills and README after version bump |
-| `skills/playwright-cli/SKILL.md` | Skill definition installed from Playwright (source of truth for commands) |
-| `README.md` | User-facing docs — must reflect current skill commands and behavior |
+| `upstream.json` | Pinned Playwright commit and version used to build the engine |
+| `package.json` | npm pins; `playwright-core` supplies manifests and assets |
+| `patches/playwright/*.patch` | Engine changes applied before compiling |
+| `scripts/prepare-engine.cjs` | Fetches sources, applies patches, copies `src/atml`, builds `.artifacts/` |
+| `scripts/update-engine-patch.cjs` | Regenerates the patch from `.upstream/playwright` |
