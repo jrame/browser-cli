@@ -83,7 +83,13 @@ export function renderAtml(tree: AtmlNode, refs: WeakMap<AtmlNode, string>, dept
     const parts: string[] = [];
     if (ref) parts.push(ref);
     if (node.showTag ?? (alwaysKeep.has(tag) || options.keepTags?.get(node)?.includes(tag))) parts.push(tag);
-    if (!ref && 'id' in attrs) parts.push(`id=${attrs.id.includes(' ') ? `"${attrs.id}"` : attrs.id}`);
+    // A raw line break would start a new ATML line, which reads as another
+    // element; attribute values are single-line, like merged text.
+    const attrValue = (value: string) => {
+      const line = value.replace(/[\r\n\u000b\u000c\u0085\u2028\u2029]+/g, ' ');
+      return line.includes(' ') ? `"${line}"` : line;
+    };
+    if (!ref && 'id' in attrs) parts.push(`id=${attrValue(attrs.id)}`);
     if (!('id' in attrs)) parts.push(...(node.classes || []).map(value => `.${value}`));
     if (node.tooltip) parts.push('tooltip');
     if (!roleSuppressedTags.has(tag) && attrs.role !== 'button') {
@@ -102,7 +108,7 @@ export function renderAtml(tree: AtmlNode, refs: WeakMap<AtmlNode, string>, dept
       if (attr === 'id' && (!ref || (ref === `:${value}` && !/^\d+$/.test(value)))) continue;
       if (attr === 'role' && (roleSuppressedTags.has(tag) || redundantRoles[tag] === value)) continue;
       // Python quotes only values containing a literal space, without JSON escaping.
-      parts.push(value === '' || value === 'true' ? attr : `${attr}=${value.includes(' ') ? `"${value}"` : value}`);
+      parts.push(value === '' || value === 'true' ? attr : `${attr}=${attrValue(value)}`);
     }
     if (node.noPointerBox) parts.push('[pointer-box=none]');
     if (node.box) parts.push(`[box=${node.box.join(',')}]`);

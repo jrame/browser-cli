@@ -56,7 +56,8 @@ test('explicit intermediate snapshots stay visible and the final snapshot respec
   const output = await cli.run('snapshot', 'default', ':task', '--filename=before.atml',
       '--then', 'click', ':task', '--then', 'type', 'Water flowers', '--inline', '--json');
   expect(output).toContain('./before.atml');
-  expect(fs.readFileSync(path.join(cli.cwd, 'before.atml'), 'utf8')).toContain(':task input value');
+  expect(fs.readFileSync(path.join(cli.cwd, 'before.atml'), 'utf8')).toContain(':task input');
+  expect(fs.readFileSync(path.join(cli.cwd, 'before.atml'), 'utf8')).not.toContain('value');
   expect(JSON.parse(output.slice(output.indexOf('{'))).snapshot).toBe(':task input value="Water flowers"');
   expect(snapshots(cli.cwd)).toHaveLength(before);
 });

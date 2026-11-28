@@ -84,9 +84,13 @@ export function extractAtmlDom(root: Element, options: DomOptions, register: (el
       delete attrs[name];
     }
     if ('role' in attrs && (!usefulRoles.has(attrs.role) || redundantRoles[tag] === attrs.role)) delete attrs.role;
-    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement) {
-      attrs.value = element instanceof HTMLInputElement && element.type === 'password'
-        ? (element.value ? '****' : '') : element.value;
+    // A textarea has no value attribute in HTML: its current value is rendered
+    // as its text content instead (see children below), never duplicated.
+    if (element instanceof HTMLTextAreaElement) delete attrs.value;
+    else if (element instanceof HTMLInputElement || element instanceof HTMLSelectElement) {
+      // An empty control has no value worth showing.
+      if (!element.value) delete attrs.value;
+      else attrs.value = element instanceof HTMLInputElement && element.type === 'password' ? '****' : element.value;
       if ('checked' in element) {
         if (element.checked) attrs.checked = 'true';
         else delete attrs.checked;
@@ -138,7 +142,9 @@ export function extractAtmlDom(root: Element, options: DomOptions, register: (el
       }
     }
     const assigned = element.tagName === 'SLOT' ? (element as HTMLSlotElement).assignedNodes({ flatten: true }) : [];
-    const children = assigned.length ? assigned : element.shadowRoot ? Array.from(element.shadowRoot.childNodes) : Array.from(element.childNodes);
+    const children = element instanceof HTMLTextAreaElement ? [] : assigned.length ? assigned : element.shadowRoot ? Array.from(element.shadowRoot.childNodes) : Array.from(element.childNodes);
+    // Its child text is only the default value; show what the user typed.
+    if (element instanceof HTMLTextAreaElement && element.value) result.children!.push({ text: element.value });
     for (const child of children) {
       const extracted = visit(child);
       if (extracted) result.children!.push(extracted);

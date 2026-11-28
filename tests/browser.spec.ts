@@ -210,7 +210,7 @@ test('default action output is ok and a snapshot path with page metadata in the 
   expect(lines).toHaveLength(2);
   expect(lines[0]).toBe('ok');
   expect(lines[1]).toMatch(/\.atml$/);
-  expect(fs.readFileSync(path.resolve(cli.cwd, lines[1]), 'utf8')).toBe(`url: ${url}\ntitle: Updated • TodoMVC\n\n:task input value`);
+  expect(fs.readFileSync(path.resolve(cli.cwd, lines[1]), 'utf8')).toBe(`url: ${url}\ntitle: Updated • TodoMVC\n\n:task input`);
   expect(await cli.run('snapshot', 'compact', '#task', '--filename=scoped.atml')).toBe('ok\n./scoped.atml');
   expect(fs.readFileSync(path.join(cli.cwd, 'scoped.atml'), 'utf8')).toContain(`url: ${url}\ntitle: Updated • TodoMVC\n\n`);
   const failure = await cli.result('click', 'compact', ':missing');
@@ -471,7 +471,7 @@ test('password masks distinguish empty and filled live values without exposing t
   for (const value of ['x', 'much-longer-password', '']) {
     await cli.run('fill', 'default', ':password', value);
     const snapshot = JSON.parse(await cli.run('snapshot', 'default', '--inline', '--json')).snapshot;
-    expect(snapshot).toBe(`:password input type=PASSWORD value${value ? '=****' : ''}`);
+    expect(snapshot).toBe(`:password input type=PASSWORD${value ? ' value=****' : ''}`);
   }
 });
 

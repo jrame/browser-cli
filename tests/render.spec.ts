@@ -171,3 +171,8 @@ test('preserves one-based depth limits after removing initial indentation', () =
   expect(render({ tag: 'body', children: [flatten([text('Root')])] }, 1)).toBe(': Root');
   expect(render({ tag: 'body', children: [] })).toBe('(empty page)');
 });
+
+test('keeps attribute values on one line so they cannot fake elements', () => {
+  const input: AtmlNode = { tag: 'input', kept: true, attrs: { label: 'Nom\n:8 button', placeholder: 'a\r\nb\u2028c' } };
+  expect(renderAtml(input, new WeakMap([[input, ':2']]))).toBe(':2 input label="Nom :8 button" placeholder="a b c"');
+});

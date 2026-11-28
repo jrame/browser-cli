@@ -7,12 +7,12 @@ const fixture = fs.readFileSync(path.join(__dirname, 'fixtures', 'input-actionab
 test('local technical input reproduces a resolved click failure and successful keyboard focus', async ({ cli }) => {
   await cli.open(fixture);
   const snapshot = JSON.parse(await cli.run('snapshot', 'default', '--inline', '--json')).snapshot;
-  expect(snapshot).toContain(':technical textarea label="Editor input" value');
+  expect(snapshot).toContain(':technical textarea label="Editor input" [pointer-box=none]');
   expect(snapshot.split('\n').find(line => line.includes(':technical '))).toContain('[pointer-box=none]');
-  expect(snapshot).toContain(':ordinary input label="Ordinary input" value');
-  expect(snapshot).toContain(':disabled input disabled value');
-  expect(snapshot).toContain(':offscreen input label="Offscreen input" value');
-  expect(snapshot).toContain(':covered input label="Covered input" value');
+  expect(snapshot).toContain(':ordinary input label="Ordinary input"');
+  expect(snapshot).toContain(':disabled input disabled');
+  expect(snapshot).toContain(':offscreen input label="Offscreen input"');
+  expect(snapshot).toContain(':covered input label="Covered input"');
   expect(snapshot).not.toMatch(/option[^\n]*pointer-box/);
   for (const id of ['display-hidden', 'visibility-hidden', 'hidden-type']) expect(snapshot).not.toContain(id);
   const measurements = await cli.run('run-code', 'default', `async page => {
@@ -39,7 +39,10 @@ test('local technical input reproduces a resolved click failure and successful k
 test('focus and typing preserve targets, named sessions and chain snapshot behavior', async ({ cli }) => {
   await cli.open(fixture, [], 'editor');
   const output = await cli.run('focus', 'editor', ':technical', '--then', 'type', 'keyboard text', '--inline', '--json');
-  expect(JSON.parse(output.slice(output.indexOf('{'))).snapshot).toContain(':technical textarea label="Editor input" value="keyboard text" [pointer-box=none]');
+  const typed = JSON.parse(output.slice(output.indexOf('{'))).snapshot;
+  expect(typed).toContain(':technical textarea label="Editor input" [pointer-box=none]');
+  expect(typed).toContain('keyboard text');
+  expect(typed).not.toContain('value="keyboard text"');
   expect(await cli.run('eval', 'editor', 'document.activeElement.id')).toContain('"technical"');
   expect(await cli.run('eval', 'editor', 'document.querySelector("#ordinary").value')).toContain('""');
   await cli.run('focus', 'editor', '#ordinary', '--then', 'type', 'normal');
