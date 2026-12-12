@@ -475,6 +475,23 @@ test('password masks distinguish empty and filled live values without exposing t
   }
 });
 
+test('types are shown only when they change behaviour', async ({ cli }) => {
+  await cli.open('<form id="search"><input id="q"><input id="plain" type="text"><input id="odd" type="bogus"><input id="mail" type="email">' +
+    '<button id="go">Go</button><button id="clear" type="button">Clear</button><button id="undo" type="reset">Undo</button></form>' +
+    '<button id="menu" type="button">Menu</button><button id="loose" type="submit">Loose</button><button id="remote" form="search">Remote</button>');
+  const snapshot = JSON.parse(await cli.run('snapshot', 'default', '--inline', '--json')).snapshot;
+  expect(snapshot).toContain(':q input\n');
+  expect(snapshot).toContain(':plain input\n');
+  expect(snapshot).toContain(':odd input\n');
+  expect(snapshot).toContain(':mail input type=email\n');
+  expect(snapshot).toContain(':go button type=submit\n');
+  expect(snapshot).toContain(':clear button\n');
+  expect(snapshot).toContain(':undo button type=reset\n');
+  expect(snapshot).toContain(':menu button\n');
+  expect(snapshot).toContain(':loose button\n');
+  expect(snapshot).toContain(':remote button type=submit\n');
+});
+
 test('find searches ATML text and attributes, supports regex and file output', async ({ cli }) => {
   await cli.open('<button data-testid="business-action">Launch</button><button>Elsewhere</button>');
   expect(await cli.run('find', 'default', 'business-action')).toMatch(/:\d+ button data-testid=business-action/);

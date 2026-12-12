@@ -84,6 +84,15 @@ export function extractAtmlDom(root: Element, options: DomOptions, register: (el
       delete attrs[name];
     }
     if ('role' in attrs && (!usefulRoles.has(attrs.role) || redundantRoles[tag] === attrs.role)) delete attrs.role;
+    // Show a type only when it changes behaviour. A button without a type
+    // submits its form, so that default is made explicit; outside a form
+    // every button type behaves alike. A missing or invalid input type is text.
+    if (element instanceof HTMLButtonElement) {
+      if (element.form && element.type !== 'button') attrs.type = element.type;
+      else delete attrs.type;
+    } else if (element instanceof HTMLInputElement && element.type === 'text') {
+      delete attrs.type;
+    }
     // A textarea has no value attribute in HTML: its current value is rendered
     // as its text content instead (see children below), never duplicated.
     if (element instanceof HTMLTextAreaElement) delete attrs.value;
