@@ -141,7 +141,7 @@ index 2c21b83ca..f5d1f439b 100644
      let responseObject: mcpServer.CallToolResult & { isClose?: boolean };
      try {
 diff --git a/packages/playwright-core/src/tools/backend/context.ts b/packages/playwright-core/src/tools/backend/context.ts
-index 132f7e790..85de721e2 100644
+index 132f7e790..513aeae4b 100644
 --- a/packages/playwright-core/src/tools/backend/context.ts
 +++ b/packages/playwright-core/src/tools/backend/context.ts
 @@ -27,6 +27,11 @@ import { playwright } from '../../inprocess';
@@ -188,7 +188,18 @@ index 132f7e790..85de721e2 100644
      this._pendingUnhandledRejections.length = 0;
      return reasons;
    }
-@@ -409,7 +425,38 @@ export class Context {
+@@ -229,6 +245,10 @@ export class Context {
+     return await outputFile(this.options, baseName, options);
+   }
+ 
++  async uniqueOutputBasename(baseName: string): Promise<string> {
++    return await uniqueOutputBasename(this.options, baseName);
++  }
++
+   async startVideoRecording(fileName: string, params: VideoParams) {
+     if (this._video)
+       throw new Error('Video recording has already been started.');
+@@ -409,7 +429,38 @@ export class Context {
      if (this.config.testIdAttribute)
        playwright.selectors.setTestIdAttribute(this.config.testIdAttribute);
      const browserContext = this._rawBrowserContext;
@@ -227,7 +238,7 @@ index 132f7e790..85de721e2 100644
  
      for (const initScript of this.config.browser?.initScript || [])
        this._disposables.push(await browserContext.addInitScript({ path: path.resolve(this.options.cwd, initScript) }));
-@@ -421,7 +468,13 @@ export class Context {
+@@ -421,7 +472,13 @@ export class Context {
      return browserContext;
    }
  
@@ -241,7 +252,7 @@ index 132f7e790..85de721e2 100644
      if (this.config.allowUnrestrictedFileAccess)
        return;
      if (!URL.canParse(url))
-@@ -477,7 +530,7 @@ export async function workspaceFile(options: ContextOptions, fileName: string, p
+@@ -477,12 +534,34 @@ export async function workspaceFile(options: ContextOptions, fileName: string, p
  export function outputDir(options: ContextOptions): string {
    if (options.config.outputDir)
      return path.resolve(options.config.outputDir);
@@ -250,6 +261,33 @@ index 132f7e790..85de721e2 100644
    if (isSystemDirectory(options.cwd) || !isWritable(options.cwd))
      return path.join(os.tmpdir(), baseName);
    return path.join(options.cwd, baseName);
+ }
+ 
++// UTC timestamp without ':' so it is a valid filename everywhere: 2026-12-10T19h38m01Z.
++export function outputTimestamp(time: number): string {
++  const iso = new Date(time).toISOString();
++  return `${iso.slice(0, 10)}T${iso.slice(11, 13)}h${iso.slice(14, 16)}m${iso.slice(17, 19)}Z`;
++}
++
++const reservedOutputBasenames = new Set<string>();
++
++// Returns baseName, or baseName_1, baseName_2... when files with that basename already exist.
++export async function uniqueOutputBasename(options: ContextOptions, baseName: string): Promise<string> {
++  const dir = outputDir(options);
++  const entries = await fs.promises.readdir(dir).catch(() => [] as string[]);
++  for (let index = 0; ; index++) {
++    const candidate = index ? `${baseName}_${index}` : baseName;
++    const key = path.join(dir, candidate);
++    if (reservedOutputBasenames.has(key) || entries.some(entry => entry.startsWith(candidate + '.')))
++      continue;
++    reservedOutputBasenames.add(key);
++    return candidate;
++  }
++}
++
+ export async function outputFile(options: ContextOptions, fileName: string, flags: { origin: 'code' | 'llm' }): Promise<string> {
+   const resolvedFile = path.resolve(outputDir(options), fileName);
+   await checkFile(options, resolvedFile, flags);
 diff --git a/packages/playwright-core/src/tools/backend/find.ts b/packages/playwright-core/src/tools/backend/find.ts
 index 3251df89b..4c9d82f18 100644
 --- a/packages/playwright-core/src/tools/backend/find.ts
@@ -340,18 +378,20 @@ index f8f3abd27..00205b92d 100644
      if (params.submit) {
        response.addCode(`await page.keyboard.press('Enter');`);
 diff --git a/packages/playwright-core/src/tools/backend/logFile.ts b/packages/playwright-core/src/tools/backend/logFile.ts
-index 66bbf6efc..d8e000278 100644
+index 66bbf6efc..4615b6101 100644
 --- a/packages/playwright-core/src/tools/backend/logFile.ts
 +++ b/packages/playwright-core/src/tools/backend/logFile.ts
-@@ -18,6 +18,7 @@ import fs from 'fs';
+@@ -18,6 +18,9 @@ import fs from 'fs';
  import path from 'path';
  
  import debug from 'debug';
++import { outputTimestamp } from './context';
++
 +import type * as playwright from '../../..';
  import type { Context } from './context';
  
  export type LogChunk = {
-@@ -33,6 +34,7 @@ export class LogFile {
+@@ -33,6 +36,7 @@ export class LogFile {
    private _context: Context;
    private _filePrefix: string;
    private _title: string;
@@ -359,7 +399,7 @@ index 66bbf6efc..d8e000278 100644
  
    private _file: string | undefined;
    private _stopped: boolean = false;
-@@ -44,11 +46,12 @@ export class LogFile {
+@@ -44,11 +48,12 @@ export class LogFile {
  
    private _writeChain: Promise<void> = Promise.resolve();
  
@@ -373,7 +413,7 @@ index 66bbf6efc..d8e000278 100644
    }
  
    appendLine(wallTime: number, text: string) {
-@@ -89,7 +92,12 @@ export class LogFile {
+@@ -89,7 +94,12 @@ export class LogFile {
    private async _write(wallTime: number, text: string) {
      if (this._stopped)
        return;
@@ -381,17 +421,17 @@ index 66bbf6efc..d8e000278 100644
 +    if (!this._file) {
 +      const title = await this._page.title().catch(() => '') || 'page';
 +      const safeTitle = title.replace(/[^a-zA-Z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 32) || 'page';
-+      const date = new Date(this._startTime).toISOString().replace(/[^a-zA-Z0-9]/g, '_');
-+      this._file = await this._context.outputFile({ prefix: this._filePrefix, ext: 'log', suggestedFilename: `${date}_${safeTitle}_${this._filePrefix}.log` }, { origin: 'code' });
++      const baseName = await this._context.uniqueOutputBasename(`${outputTimestamp(this._startTime)}_${safeTitle}_${this._filePrefix}`);
++      this._file = await this._context.outputFile({ prefix: this._filePrefix, ext: 'log', suggestedFilename: `${baseName}.log` }, { origin: 'code' });
 +    }
      const relativeTime = Math.round(wallTime - this._startTime);
      const logLine = `[${String(relativeTime).padStart(8, ' ')}ms] ${this._context.redactSecrets(text)}\n`;
      await fs.promises.appendFile(this._file, logLine);
 diff --git a/packages/playwright-core/src/tools/backend/response.ts b/packages/playwright-core/src/tools/backend/response.ts
-index 9a8a99f51..8f21da0fd 100644
+index 9a8a99f51..158a9fe03 100644
 --- a/packages/playwright-core/src/tools/backend/response.ts
 +++ b/packages/playwright-core/src/tools/backend/response.ts
-@@ -18,7 +18,7 @@ import fs from 'fs';
+@@ -18,11 +18,11 @@ import fs from 'fs';
  import path from 'path';
  
  import debug from 'debug';
@@ -400,15 +440,12 @@ index 9a8a99f51..8f21da0fd 100644
  import { renderModalStates } from './tab';
  import { renderWebMCPToolsYaml, webmcpToolsJSON } from './webmcp';
  
-@@ -32,6 +32,7 @@ import type { CallToolResult, ImageContent, TextContent } from '@modelcontextpro
- import type { Context, FilenameTemplate } from './context';
+-import { outputDir as resolveOutputDir } from './context';
++import { outputDir as resolveOutputDir, outputTimestamp } from './context';
  
- export const requestDebug = debug('pw:mcp:request');
-+let lastArtifactTime = 0;
- 
- type ResolvedFile = {
-   fileName: string;
-@@ -43,6 +44,7 @@ type SectionContent = string[] | { json: unknown };
+ import type * as playwright from '../../..';
+ import type * as actions from '@isomorphic/codegen/actions';
+@@ -43,6 +43,7 @@ type SectionContent = string[] | { json: unknown };
  
  type Section = {
    title: string;
@@ -416,7 +453,7 @@ index 9a8a99f51..8f21da0fd 100644
    key?: string; // Property name in the json output, defaults to the lower-cased title.
    content: SectionContent;
    isError?: boolean;
-@@ -61,6 +63,10 @@ export class Response {
+@@ -61,6 +62,10 @@ export class Response {
    private _includeSnapshotBoxes: boolean | undefined;
    private _isClose: boolean = false;
  
@@ -427,7 +464,7 @@ index 9a8a99f51..8f21da0fd 100644
    readonly toolName: string;
    readonly toolArgs: Record<string, any>;
    private _clientWorkspace: string;
-@@ -68,12 +74,19 @@ export class Response {
+@@ -68,12 +73,19 @@ export class Response {
    private _raw: boolean;
    private _json: boolean;
    private _writtenFiles = new Set<string>();
@@ -448,7 +485,7 @@ index 9a8a99f51..8f21da0fd 100644
      this._json = options?.json ?? false;
      this._raw = this._json || (options?.raw ?? false);
    }
-@@ -83,7 +96,7 @@ export class Response {
+@@ -83,7 +95,7 @@ export class Response {
        return path.resolve(fileName);
      const rel = path.relative(this._clientWorkspace, fileName);
      // Prefix bare filenames with `./` so they're not mistaken for living in
@@ -457,7 +494,7 @@ index 9a8a99f51..8f21da0fd 100644
      if (path.dirname(rel) === '.' && !rel.startsWith('.'))
        return './' + rel;
      return rel;
-@@ -93,6 +106,8 @@ export class Response {
+@@ -93,6 +105,8 @@ export class Response {
      let fileName: string;
      if (template.suggestedFilename)
        fileName = await this.resolveClientFilename(template.suggestedFilename);
@@ -466,7 +503,7 @@ index 9a8a99f51..8f21da0fd 100644
      else
        fileName = await this._context.outputFile(template, { origin: 'llm' });
      await fs.promises.mkdir(path.dirname(fileName), { recursive: true });
-@@ -101,6 +116,16 @@ export class Response {
+@@ -101,6 +115,14 @@ export class Response {
      return { fileName, relativeName, printableLink };
    }
  
@@ -474,16 +511,14 @@ index 9a8a99f51..8f21da0fd 100644
 +    return this._artifactBasename ??= (async () => {
 +      const title = await this._context.currentTab()?.title().catch(() => '') || 'page';
 +      const safeTitle = title.replace(/[^a-zA-Z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 32) || 'page';
-+      lastArtifactTime = Math.max(Date.now(), lastArtifactTime + 1);
-+      const date = new Date(lastArtifactTime).toISOString().replace(/[^a-zA-Z0-9]/g, '_');
-+      return `${date}_${safeTitle}`;
++      return await this._context.uniqueOutputBasename(`${outputTimestamp(Date.now())}_${safeTitle}`);
 +    })();
 +  }
 +
    async resolveClientFilename(filename: string): Promise<string> {
      return await this._context.workspaceFile(filename, this._clientWorkspace);
    }
-@@ -198,6 +223,21 @@ export class Response {
+@@ -198,6 +220,21 @@ export class Response {
          }
        }
        serializedText = JSON.stringify(payload, null, 2);
@@ -505,7 +540,7 @@ index 9a8a99f51..8f21da0fd 100644
      } else {
        const text: string[] = [];
        for (const section of sections) {
-@@ -281,16 +321,23 @@ export class Response {
+@@ -281,16 +318,23 @@ export class Response {
      // Code
      const codegen = this._context.config.codegen ?? 'typescript';
      if (codegen !== 'none' && this._code.length) {
@@ -533,7 +568,7 @@ index 9a8a99f51..8f21da0fd 100644
      const tabHeaders = await Promise.all(this._context.tabs().map(tab => tab.headerSnapshot()));
      if (this._includeSnapshot !== 'none' || tabHeaders.some(header => header.changed)) {
        if (tabHeaders.length !== 1)
-@@ -303,7 +350,9 @@ export class Response {
+@@ -303,7 +347,9 @@ export class Response {
        addSection('Modal state', renderModalStates(this._context.config, tabSnapshot.modalStates));
  
      // Handle tab snapshot and WebMCP tools.
@@ -544,7 +579,7 @@ index 9a8a99f51..8f21da0fd 100644
        const webmcpListing = this._context.currentTab()?.webmcpTools();
        if (!snapshotToFile && tabSnapshot.ariaSnapshotJSON !== undefined) {
          if (webmcpListing?.tools.length)
-@@ -314,12 +363,18 @@ export class Response {
+@@ -314,12 +360,18 @@ export class Response {
          if (webmcpListing?.tools.length)
            ariaSnapshot = renderWebMCPToolsYaml(webmcpListing).join('\n') + '\n\n' + ariaSnapshot;
          if (snapshotToFile) {

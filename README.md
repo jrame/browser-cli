@@ -240,7 +240,8 @@ properties. SVG content and unrelated ARIA attributes remain omitted by default.
 Hidden content and `remove_selectors` still apply.
 
 Snapshots, executed JavaScript logs and screenshots use `date_title.ext`
-filenames with UTC milliseconds and a sanitized page title. Artifacts from one
+filenames with a UTC timestamp such as `2026-12-10T19h38m01Z` and a sanitized
+page title; a clash adds `_1`, `_2`... Artifacts from one
 command share a basename. Code is saved as a `.js` file beside the snapshot;
 its link is omitted from compact output. Raw and JSON
 modes still save code logs but omit their links. Console logs use

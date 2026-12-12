@@ -131,7 +131,7 @@ test('names snapshots, code logs, screenshots and console logs using the date an
   const snapshot = opened.split('\n').find(line => line.endsWith('.atml'))!;
   const codeLog = snapshot.replace(/\.atml$/, '.js');
   expect(path.dirname(path.resolve(cli.cwd, snapshot))).toBe(path.join(cli.cwd, '.logs', 'browser-cli'));
-  expect(path.basename(snapshot)).toMatch(/^\d{4}_\d{2}_\d{2}T\d{2}_\d{2}_\d{2}_\d{3}Z_Mon_titre_test_ok_t\.atml$/);
+  expect(path.basename(snapshot)).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}h\d{2}m\d{2}Z_Mon_titre_test_ok_t(_\d+)?\.atml$/);
   expect(fs.readFileSync(path.resolve(cli.cwd, codeLog), 'utf8')).toContain('await page.goto(');
   expect(opened).not.toContain('Ran Playwright code');
   expect(opened).not.toContain('Code log');
@@ -141,7 +141,7 @@ test('names snapshots, code logs, screenshots and console logs using the date an
   const screenshot = await cli.run('screenshot', 'default');
   const image = screenshot.match(/\[Screenshot of viewport\]\(([^)]+\.png)\)/)![1];
   const screenshotLog = image.replace(/\.png$/, '.js');
-  expect(path.basename(image)).toMatch(/^\d{4}_\d{2}_\d{2}T\d{2}_\d{2}_\d{2}_\d{3}Z_Mon_titre_test_ok_t\.png$/);
+  expect(path.basename(image)).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}h\d{2}m\d{2}Z_Mon_titre_test_ok_t(_\d+)?\.png$/);
   expect(fs.statSync(path.resolve(cli.cwd, image)).size).toBeGreaterThan(100);
   expect(fs.readFileSync(path.resolve(cli.cwd, screenshotLog), 'utf8')).toContain('await page.screenshot(');
   expect(screenshot).not.toContain('await page.screenshot(');
@@ -156,7 +156,7 @@ test('names snapshots, code logs, screenshots and console logs using the date an
   const logged = await cli.run('eval', 'default', '() => console.warn("Console filename check")');
   const consoleLog = logged.match(/New console entries: (.+\.log)#L/)![1];
   expect(path.dirname(path.resolve(cli.cwd, consoleLog))).toBe(path.join(cli.cwd, '.logs', 'browser-cli'));
-  expect(path.basename(consoleLog)).toMatch(/^\d{4}_\d{2}_\d{2}T\d{2}_\d{2}_\d{2}_\d{3}Z_Mon_titre_test_ok_t_console\.log$/);
+  expect(path.basename(consoleLog)).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}h\d{2}m\d{2}Z_Mon_titre_test_ok_t_console(_\d+)?\.log$/);
   expect(fs.readFileSync(path.resolve(cli.cwd, consoleLog), 'utf8')).toContain('Console filename check');
   const appended = await cli.run('eval', 'default', '() => console.warn("Next console entry")');
   expect(appended.match(/New console entries: (.+\.log)#L/)![1]).toBe(consoleLog);
@@ -166,16 +166,16 @@ test('names snapshots, code logs, screenshots and console logs using the date an
 test('uses a safe fallback title and saves code logs in raw and JSON modes', async ({ cli }) => {
   await cli.open('<title>/?*😀</title><button>Go</button>');
   const snapshot = JSON.parse(await cli.run('snapshot', 'default', '--json')).snapshot.file;
-  expect(path.basename(snapshot)).toMatch(/Z_page\.atml$/);
+  expect(path.basename(snapshot)).toMatch(/Z_page(_\d+)?\.atml$/);
   const before = fs.readdirSync(path.join(cli.cwd, '.logs', 'browser-cli')).filter(file => file.endsWith('.js'));
   expect(await cli.run('eval', 'default', '6 * 7', '--raw')).toBe('42');
   expect(JSON.parse(await cli.run('eval', 'default', '7 * 8', '--json')).result).toBe('56');
   const after = fs.readdirSync(path.join(cli.cwd, '.logs', 'browser-cli')).filter(file => file.endsWith('.js'));
   expect(after.length).toBe(before.length + 2);
   await cli.run('goto', 'default', cli.url('<button>Untitled</button>'));
-  expect(JSON.parse(await cli.run('snapshot', 'default', '--json')).snapshot.file).toMatch(/Z_page\.atml$/);
+  expect(JSON.parse(await cli.run('snapshot', 'default', '--json')).snapshot.file).toMatch(/Z_page(_\d+)?\.atml$/);
   const logged = await cli.run('eval', 'default', '() => console.warn("Untitled console")');
-  expect(logged.match(/New console entries: (.+\.log)#L/)![1]).toMatch(/Z_page_console\.log$/);
+  expect(logged.match(/New console entries: (.+\.log)#L/)![1]).toMatch(/Z_page_console(_\d+)?\.log$/);
 });
 
 test('writes ATML by default, supports inline, YAML, JSON and explicit filenames', async ({ cli }) => {

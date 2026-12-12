@@ -79,7 +79,7 @@ for isolation, idle timeouts, CDP and extension attachment, and cleanup.
   retarget to a parent. See [complex editors](references/complex-editors.md).
 
 Automatic snapshots, JS logs and screenshots from the same command share a basename made from the
-UTC timestamp (with milliseconds) and sanitized page title. An empty title becomes `page`. Console
+UTC timestamp (`2026-12-10T19h38m01Z`) and sanitized page title, plus `_1`, `_2`... on a clash. An empty title becomes `page`. Console
 logs use `_console.log` and collect entries per navigation. Explicit filenames are preserved.
 `--raw` returns the result for piping without page status or generated code. `--json` keeps the
 response envelope. Inline ATML is a string and a saved snapshot has a `file` key. Both modes still
