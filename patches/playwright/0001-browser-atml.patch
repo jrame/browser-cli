@@ -222,6 +222,19 @@ index cd59af0ba..fcb741e95 100644
    private _isPersistentContext: boolean;
    private _closedStatus: 'open' | 'closing' | 'closed' = 'open';
    readonly _closePromise: Promise<Error>;
+diff --git a/packages/playwright-core/src/server/browserType.ts b/packages/playwright-core/src/server/browserType.ts
+index 42360d96e..9a2e8660e 100644
+--- a/packages/playwright-core/src/server/browserType.ts
++++ b/packages/playwright-core/src/server/browserType.ts
+@@ -218,6 +218,8 @@ export abstract class BrowserType extends SdkObject {
+       handleSIGINT,
+       handleSIGTERM,
+       handleSIGHUP,
++      // The session daemon has no console, so Windows opens one for each headless browser.
++      windowsHide: options.headless,
+       log: (message: string) => {
+         progress.log(message);
+         browserLogsCollector.log(message);
 diff --git a/packages/playwright-core/src/server/chromium/crNetworkManager.ts b/packages/playwright-core/src/server/chromium/crNetworkManager.ts
 index 93929394b..5ba6dba6d 100644
 --- a/packages/playwright-core/src/server/chromium/crNetworkManager.ts
@@ -280,6 +293,18 @@ index d25f34264..3ed6d7cf4 100644
      const nextHandler = this._futureHandlers.shift();
      if (nextHandler) {
        this._currentHandler = nextHandler;
+diff --git a/packages/playwright-core/src/server/videoRecorder.ts b/packages/playwright-core/src/server/videoRecorder.ts
+index 6d00a3fc3..c7bee22cb 100644
+--- a/packages/playwright-core/src/server/videoRecorder.ts
++++ b/packages/playwright-core/src/server/videoRecorder.ts
+@@ -187,6 +187,7 @@ class FfmpegVideoRecorder {
+       command: this._ffmpegPath,
+       args,
+       stdio: 'stdin',
++      windowsHide: true,
+       log: (message: string) => debugLogger.log('browser', message),
+       tempDirectories: [],
+       attemptToGracefullyClose: async () => {
 diff --git a/packages/playwright-core/src/tools/backend/browserBackend.ts b/packages/playwright-core/src/tools/backend/browserBackend.ts
 index 2c21b83ca..57ad9c5b3 100644
 --- a/packages/playwright-core/src/tools/backend/browserBackend.ts
@@ -2023,6 +2048,27 @@ index 4bcea607c..df7f8885e 100644
  
  export type SkillName = typeof allSkills[number];
  export type SkillTarget = 'claude' | 'agents';
+diff --git a/packages/utils/processLauncher.ts b/packages/utils/processLauncher.ts
+index 662ac482d..58b628025 100644
+--- a/packages/utils/processLauncher.ts
++++ b/packages/utils/processLauncher.ts
+@@ -29,6 +29,8 @@ export type LaunchProcessOptions = {
+   args?: string[],
+   env?: NodeJS.ProcessEnv,
+   shell?: boolean,
++  // Windows only: do not open a console window. It also hides the first GUI window.
++  windowsHide?: boolean,
+ 
+   handleSIGINT?: boolean,
+   handleSIGTERM?: boolean,
+@@ -141,6 +143,7 @@ export async function launchProcess(options: LaunchProcessOptions): Promise<Laun
+     env: options.env,
+     cwd: options.cwd,
+     shell: options.shell,
++    windowsHide: options.windowsHide,
+     stdio,
+   };
+   const spawnedProcess = childProcess.spawn(options.command, options.args || [], spawnOptions);
 diff --git a/utils/build/build.js b/utils/build/build.js
 index 68de8fbcf..f96231c4b 100644
 --- a/utils/build/build.js

@@ -4,9 +4,12 @@ const { spawnSync } = require('child_process');
 const root = path.resolve(__dirname, '..');
 const source = path.join(root, '.upstream', 'playwright');
 const paths = [
+  'packages/utils/processLauncher.ts',
   'packages/playwright-core/src/server/browserContext.ts',
+  'packages/playwright-core/src/server/browserType.ts',
   'packages/playwright-core/src/server/dom.ts',
   'packages/playwright-core/src/server/network.ts',
+  'packages/playwright-core/src/server/videoRecorder.ts',
   'packages/playwright-core/src/server/chromium/crNetworkManager.ts',
   'packages/injected/src/ariaSnapshot.ts',
   'packages/injected/src/injectedScript.ts',
