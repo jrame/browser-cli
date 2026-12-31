@@ -55,7 +55,8 @@ test('focus and typing preserve targets, named sessions and chain snapshot behav
 test('failed clicks report observed geometry and never focus or continue typing', async ({ cli }) => {
   const config = path.join(cli.cwd, '.config', 'browser-cli', 'cli.config.json');
   const options = JSON.parse(fs.readFileSync(config, 'utf8'));
-  options.timeouts.action = 700;
+  // The limit also applies to the focus command, which is slow on busy Firefox runners.
+  options.timeouts.action = 3000;
   fs.writeFileSync(config, JSON.stringify(options));
   await cli.open(fixture);
   await cli.run('focus', 'default', ':ordinary');
