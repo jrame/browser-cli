@@ -93,7 +93,8 @@ GitHub Actions confirms a result; it is not where problems are discovered.
   make, another session may be working in it: do not commit or rebuild over them;
   say so, or test in a separate worktree.
 - Push a version tag only after the steps of `.claude/skills/dev/release.md`,
-  including the dry run on GitHub: macOS cannot be checked on this computer.
+  including the dry run on GitHub. macOS cannot be checked on this computer: its
+  workflow is separate and optional, so say when it has not run.
 - Report what was not verified before pushing, not after.
 
 ## Commit Convention

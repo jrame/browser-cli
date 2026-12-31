@@ -79,8 +79,8 @@ curl -fsSL https://raw.githubusercontent.com/jrame/browser-cli/main/get.sh | sh
 ```
 
 This installs the latest release with Chromium and Firefox. See
-[installation](docs/install.md) for archives, offline use, custom locations and
-building from source.
+[installation](docs/install.md) for macOS availability, archives, offline use,
+custom locations and building from source.
 
 ## Start
 

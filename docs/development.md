@@ -15,12 +15,18 @@ checks the installed launcher, Chromium/Firefox,
 command chaining and TOML filters. Install those browsers before verifying.
 
 The **Release** GitHub Actions workflow runs the full test suites, then
-builds and verifies the three archives.
+builds and verifies the Windows and Linux archives.
 Run it manually to download test artifacts without publishing, or push a
 `v<package.json version>` tag to publish the verified archives in GitHub
 Releases. `-atml.<n>` versions become the latest release, which the one-line
 installers download; other suffixes create prereleases. npm and
 GitHub Packages are not used.
+
+macOS is optional, because GitHub does not always have a runner for it. After
+publishing, Release starts the separate **macOS** workflow, which runs the tests
+and adds its archive to the release. If it finds no runner, start it again:
+`gh workflow run macos.yml --repo jrame/browser-cli --ref v<version>`.
+On `main`, it tests without publishing.
 
 ```powershell
 npm test

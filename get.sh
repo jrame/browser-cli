@@ -33,7 +33,10 @@ main() {
     trap 'exit 130' INT
     trap 'exit 143' TERM
     echo "Downloading $base/$name.tar.gz"
-    curl -fsSL -o "$work/$name.tar.gz" "$base/$name.tar.gz" || fail 'the download failed.'
+    if ! curl -fsSL -o "$work/$name.tar.gz" "$base/$name.tar.gz"; then
+        [ "$name" != browser-macos ] || fail "the download failed. Some releases have no macOS archive: see $releases, or build from source."
+        fail 'the download failed.'
+    fi
     curl -fsSL -o "$work/$name.tar.gz.sha256" "$base/$name.tar.gz.sha256" || fail 'the checksum download failed.'
     if command -v sha256sum >/dev/null 2>&1; then
         (cd "$work" && sha256sum -c "$name.tar.gz.sha256" >/dev/null) || fail 'checksum mismatch.'

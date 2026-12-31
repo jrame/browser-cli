@@ -17,6 +17,11 @@ macOS, Linux and WSL:
 curl -fsSL https://raw.githubusercontent.com/jrame/browser-cli/main/get.sh | sh
 ```
 
+The macOS archive is built separately and may be added after a release, or be
+missing from it. The script then fails: choose a version that has
+`browser-macos.tar.gz` in [Releases](https://github.com/jrame/browser-cli/releases),
+or [build from source](#from-source).
+
 The script downloads the latest release and its checksum, verifies it, runs the
 installer of the archive and deletes the download. Set `BROWSER_CLI_VERSION`
 (for example `0.1.22-atml.5`) to install a specific version. To pass installer
