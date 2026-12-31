@@ -2,6 +2,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { releasePlatform } = require('./runtime.cjs');
 
 function main() {
   if (Number(process.versions.node.split('.')[0]) < 20)
@@ -11,8 +12,8 @@ function main() {
   if (!fs.existsSync(marker)) throw new Error('Download and extract a compiled release archive first.');
   const release = JSON.parse(fs.readFileSync(marker));
   const windows = process.platform === 'win32';
-  if (release.platform !== (windows ? 'windows' : process.platform))
-    throw new Error('Use the Windows archive on Windows, or the Linux archive with Linux Node.js inside WSL.');
+  if (release.platform !== releasePlatform)
+    throw new Error(`This is the ${release.platform} archive. Use browser-${releasePlatform || 'linux'} with this Node.js (inside WSL, Linux Node.js and the Linux archive).`);
   let installDir = windows ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'browser-cli') : path.join(os.homedir(), '.local', 'share', 'browser-cli');
   let binDir = path.join(os.homedir(), '.local', 'bin');
   let skipBrowsers = false;
@@ -66,10 +67,16 @@ function main() {
     fs.chmodSync(launcher, 0o755);
   }
   console.log(`Installed browser ${release.version}: ${launcher}`);
-  console.log(`Add ${binDir} to PATH if it is not already present. See README.md for commands.`);
+  const inPath = (process.env.PATH || '').split(path.delimiter).some(entry => entry && path.resolve(entry) === binDir);
+  if (!inPath) {
+    console.log(`${binDir} is not in PATH. Add it for new terminals with:`);
+    console.log(windows
+      ? `  [Environment]::SetEnvironmentVariable('Path', '${binDir.replace(/'/g, "''")};' + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User')`
+      : `  echo 'export PATH="${binDir}:$PATH"' >> ~/.${path.basename(process.env.SHELL || 'bash')}rc`);
+  }
   if (!skipBrowsers) run([path.join(installDir, '.artifacts', 'playwright-core', 'cli.js'), 'install', 'chromium', 'firefox']);
   else console.log('Browser downloads skipped. Run browser install-browser chromium (and/or firefox) when needed.');
-  if (!windows) console.log('If Linux browser libraries are missing, run browser install-browser --with-deps chromium (and/or firefox).');
+  if (process.platform === 'linux') console.log('If Linux browser libraries are missing, run browser install-browser --with-deps chromium (and/or firefox).');
 }
 
 try { main(); } catch (error) { console.error(error.message); process.exitCode = 1; }

@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
-const { coreDirectory } = require('./runtime.cjs');
+const { coreDirectory, releasePlatform } = require('./runtime.cjs');
 const root = path.resolve(__dirname, '..');
 
 function run(command, args, options = {}) {
@@ -13,9 +13,9 @@ function run(command, args, options = {}) {
 }
 
 function main() {
-  const platform = process.argv[2] || ({ win32: 'windows', linux: 'linux' })[process.platform];
-  if (!['windows', 'linux'].includes(platform) || process.argv.length > 3)
-    throw new Error('Usage: node scripts/package-release.cjs [windows|linux]');
+  const platform = process.argv[2] || releasePlatform;
+  if (!['windows', 'linux', 'macos'].includes(platform) || process.argv.length > 3)
+    throw new Error('Usage: node scripts/package-release.cjs [windows|linux|macos]');
   if (platform === 'windows' && process.platform !== 'win32')
     throw new Error('Build the Windows ZIP on Windows.');
   const core = coreDirectory();
@@ -33,6 +33,7 @@ function main() {
   const stage = path.join(work, name);
   const files = [
     'browser.js', 'skillCheck.js', 'LICENSE', 'NOTICE', 'README.md',
+    'docs/install.md', 'docs/usage.md', 'docs/atml.md', 'docs/configuration.md',
     'scripts/runtime.cjs', 'scripts/command-chain.cjs', 'scripts/install-release.cjs',
     platform === 'windows' ? 'install.ps1' : 'install.sh',
   ];
@@ -59,7 +60,8 @@ function main() {
         'Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory($env:BROWSER_RELEASE_STAGE, $env:BROWSER_RELEASE_ARCHIVE)'],
       { env: { ...process.env, BROWSER_RELEASE_STAGE: work, BROWSER_RELEASE_ARCHIVE: archive } });
     } else {
-      run('tar', ['-czf', archive, '-C', work, name]);
+      // Relative paths: GNU tar takes the colon of a Windows drive for a host.
+      run('tar', ['-czf', path.relative(work, archive).replace(/\\/g, '/'), name], { cwd: work });
     }
     const hash = crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
     fs.writeFileSync(archive + '.sha256', `${hash}  ${path.basename(archive)}\n`);

@@ -1,13 +1,15 @@
 # How to prepare a release
 
-Releases are GitHub Releases of `jrame/browser-cli` with light Windows and
-Linux archives. npm is not used (the package is private).
+Releases are GitHub Releases of `jrame/browser-cli` with light Windows,
+Linux and macOS archives. npm is not used (the package is private).
 
 ## Versions
 
 Versions follow `<upstream cli version>-atml.<n>`, for example `0.1.22-atml.2`.
 Increment `<n>` for fork changes; reset it to `1` after rolling to a new
-upstream CLI version. Prerelease suffixes create GitHub prereleases.
+upstream CLI version. `-atml.<n>` versions are published as the latest
+release, which the one-line installers download; any other suffix (for example
+`0.1.22-atml.2-rc.1`) creates a GitHub prerelease.
 
 ## Steps
 
@@ -35,8 +37,9 @@ upstream CLI version. Prerelease suffixes create GitHub prereleases.
    git tag v<version>
    git push origin v<version>
    ```
-   `.github/workflows/release.yml` builds, verifies and publishes
-   `browser-windows.zip`, `browser-linux.tar.gz` and their `.sha256` files.
+   `.github/workflows/release.yml` runs the full CI suites, then builds,
+   verifies and publishes `browser-windows.zip`, `browser-linux.tar.gz`,
+   `browser-macos.tar.gz` and their `.sha256` files.
 
 5. **Write release notes** on the GitHub release: user-visible changes since
    the previous `v*-atml.*` tag (`git log --oneline v<previous>..v<version>`),

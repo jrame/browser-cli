@@ -8,8 +8,9 @@ const http = require('http');
 const { spawn, spawnSync } = require('child_process');
 const root = path.resolve(__dirname, '..');
 const windows = process.platform === 'win32';
-if (!windows && process.platform !== 'linux') throw new Error('Verify on Windows or Linux/WSL.');
-const name = windows ? 'browser-windows' : 'browser-linux';
+const { releasePlatform } = require('./runtime.cjs');
+if (!releasePlatform) throw new Error('Verify on Windows, Linux/WSL or macOS.');
+const name = `browser-${releasePlatform}`;
 const archive = path.join(root, 'dist', name + (windows ? '.zip' : '.tar.gz'));
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'browser release '));
 const extracted = path.join(work, 'extracted');
@@ -53,6 +54,38 @@ function cli(args) {
   return run(path.join(bin, 'browser'), args);
 }
 
+// Serves the archives like a GitHub release and runs the one-line installer.
+async function verifyDownload() {
+  const dist = path.dirname(archive);
+  let corrupt = false;
+  const server = http.createServer((request, response) => {
+    const file = path.join(dist, path.basename(request.url));
+    if (!fs.existsSync(file)) return response.writeHead(404).end();
+    response.end(corrupt && file.endsWith('.sha256') ? '0'.repeat(64) + '  ' + path.basename(archive) + '\n' : fs.readFileSync(file));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const downloadEnv = { ...env, BROWSER_CLI_DOWNLOAD_URL: `http://127.0.0.1:${server.address().port}` };
+  const install = target => {
+    const directories = [path.join(work, target, 'app'), path.join(work, target, 'bin')];
+    return windows ?
+      run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Restricted', '-Command',
+        '$ErrorActionPreference = "Stop"; & ([scriptblock]::Create([IO.File]::ReadAllText($env:BROWSER_VERIFY_GET))) -InstallDir $env:BROWSER_VERIFY_APP -BinDir $env:BROWSER_VERIFY_BIN -SkipBrowsers'],
+      { env: { ...downloadEnv, BROWSER_VERIFY_GET: path.join(root, 'get.ps1'), BROWSER_VERIFY_APP: directories[0], BROWSER_VERIFY_BIN: directories[1] } }) :
+      run('sh', ['-c', 'cat "$0" | sh -s -- --install-dir "$1" --bin-dir "$2" --skip-browsers', path.join(root, 'get.sh'), ...directories], { env: downloadEnv });
+  };
+  try {
+    await install('downloaded');
+    const launcher = path.join(work, 'downloaded', 'bin', windows ? 'browser.cmd' : 'browser');
+    assert.ok(fs.existsSync(launcher), 'One-line installer launcher');
+    corrupt = true;
+    await assert.rejects(install('corrupt'), /checksum mismatch/i);
+    assert.equal(fs.existsSync(path.join(work, 'corrupt')), false, 'A corrupt archive must not be installed');
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+}
+
 async function main() {
 try {
   fs.mkdirSync(extracted);
@@ -77,6 +110,8 @@ try {
   // A second install must work, and the archive can be removed after installation.
   await run(...installer);
   console.log('Installer and repeated installation passed.');
+  await verifyDownload();
+  console.log('One-line installer passed.');
   const resolvedExtracted = fs.realpathSync(extracted);
   assert.equal(path.dirname(resolvedExtracted), fs.realpathSync(work));
   fs.rmSync(resolvedExtracted, { recursive: true });

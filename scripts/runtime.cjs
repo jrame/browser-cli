@@ -8,4 +8,7 @@ function coreDirectory() {
   return directory;
 }
 
-module.exports = { coreDirectory };
+// Name of the release archive for this system, undefined when there is none.
+const releasePlatform = { win32: 'windows', linux: 'linux', darwin: 'macos' }[process.platform];
+
+module.exports = { coreDirectory, releasePlatform };
