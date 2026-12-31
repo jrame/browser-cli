@@ -18,6 +18,11 @@ const app = path.join(work, "user's app");
 const bin = path.join(work, 'user bin');
 const cwd = path.join(work, 'workspace');
 const env = { ...process.env, NODE_PATH: '', NO_UPDATE_NOTIFIER: '1', PWTEST_DAEMON_SESSION_DIR: path.join(work, 'sessions') };
+// Windows PowerShell cannot load the modules of PowerShell 7, whose paths it
+// inherits when this script runs from there. Without them, it uses its own.
+for (const key of Object.keys(env)) {
+  if (windows && key.toLowerCase() === 'psmodulepath') delete env[key];
+}
 let installed = false;
 let passed = false;
 let commandId = 0;
