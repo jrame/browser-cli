@@ -132,7 +132,10 @@ snapshots: it cannot be combined with `--inline` or `--format=yaml`.
 
 Values typed into password fields (`type=password`, or `autocomplete` set to
 `current-password` or `new-password`) are written as `****` in snapshots and in
-the code logs of `fill`, `type` and `press`. Errors never repeat the text passed to
+the code logs of `fill`, `type`, `press`, `keydown` and `keyup`. The whole text is
+masked when the page moves the focus to a password field while it is typed, and also
+when the page cannot tell which field received it, for example because it navigated.
+`keyup` names a character key only if `keydown` did. Errors never repeat the text passed to
 `fill` or `type`. Code that you pass to `eval` or
 `run-code` is logged as is: do not put secrets in it.
 

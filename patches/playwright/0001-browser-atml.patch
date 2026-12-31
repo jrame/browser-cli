@@ -585,10 +585,10 @@ index 3251df89b..66738a609 100644
    return line.length - line.trimStart().length;
  }
 diff --git a/packages/playwright-core/src/tools/backend/keyboard.ts b/packages/playwright-core/src/tools/backend/keyboard.ts
-index f8f3abd27..7067bdbe0 100644
+index f8f3abd27..db96270ba 100644
 --- a/packages/playwright-core/src/tools/backend/keyboard.ts
 +++ b/packages/playwright-core/src/tools/backend/keyboard.ts
-@@ -19,6 +19,30 @@ import { escapeWithQuotes } from '@isomorphic/stringUtils';
+@@ -19,6 +19,38 @@ import { escapeWithQuotes } from '@isomorphic/stringUtils';
  import { defineTabTool } from './tool';
  import { elementSchema } from './snapshot';
  
@@ -612,75 +612,118 @@ index f8f3abd27..7067bdbe0 100644
 +  return false;
 +}
 +
-+async function loggedKey(tab: Tab, key: string): Promise<string> {
-+  return mayTypeText(key) && await tab.isTypingPassword() ? maskedText : key;
++// Presses the key and returns its name for the logs.
++async function pressLogged(tab: Tab, key: string, action: () => Promise<void>): Promise<string> {
++  if (mayTypeText(key))
++    return await tab.typesPassword(action) ? maskedText : key;
++  await action();
++  return key;
 +}
++
++// Keys that `keydown` logged by name. The focus can move before `keyup`, which
++// therefore names only these keys.
++const namedKeysDown = new WeakMap<Tab, Set<string>>();
 +
  const press = defineTabTool({
    capability: 'core-input',
  
-@@ -33,8 +57,9 @@ const press = defineTabTool({
+@@ -33,16 +65,18 @@ const press = defineTabTool({
    },
  
    handle: async (tab, params, response) => {
 -    response.addCode(`// Press ${params.key}`);
 -    response.addCode(`await page.keyboard.press(${escapeWithQuotes(params.key)});`);
-+    const key = await loggedKey(tab, params.key);
+-    if (params.key === 'Enter') {
+-      response.setIncludeSnapshot();
+-      await tab.waitForCompletion(async () => {
+-        await tab.page.keyboard.press('Enter');
+-      });
+-    } else {
+-      await tab.page.keyboard.press(params.key);
+-    }
++    const key = await pressLogged(tab, params.key, async () => {
++      if (params.key === 'Enter') {
++        response.setIncludeSnapshot();
++        await tab.waitForCompletion(async () => {
++          await tab.page.keyboard.press('Enter');
++        });
++      } else {
++        await tab.page.keyboard.press(params.key);
++      }
++    });
 +    response.addCode(`// Press ${key}`);
 +    response.addCode(`await page.keyboard.press(${escapeWithQuotes(key)});`);
-     if (params.key === 'Enter') {
-       response.setIncludeSnapshot();
-       await tab.waitForCompletion(async () => {
-@@ -62,8 +87,11 @@ const pressSequentially = defineTabTool({
+   },
+ });
+ 
+@@ -62,9 +96,11 @@ const pressSequentially = defineTabTool({
    },
  
    handle: async (tab, params, response) => {
 -    response.addCode(`// Press ${params.text}`);
 -    response.addCode(`await page.keyboard.type(${escapeWithQuotes(params.text)});`);
-+    const text = await tab.isTypingPassword() ? maskedText : params.text;
+-    await tab.page.keyboard.type(params.text);
++    const text = await tab.typesPassword(() => tab.page.keyboard.type(params.text)) ? maskedText : params.text;
 +    response.addCode(`// Press ${text}`);
 +    response.addCode(`await page.keyboard.type(${escapeWithQuotes(text)});`);
 +    if (response.snapshotFormat === 'atml')
 +      response.setIncludeSnapshot();
-     await tab.page.keyboard.type(params.text);
      if (params.submit) {
        response.addCode(`await page.keyboard.press('Enter');`);
-@@ -94,14 +122,15 @@ const type = defineTabTool({
+       response.setIncludeSnapshot();
+@@ -94,15 +130,21 @@ const type = defineTabTool({
    handle: async (tab, params, response) => {
      const { locator, resolved, selector } = await tab.targetLocator(params);
      const secret = tab.context.lookupSecret(params.text);
-+    const masked = !secret.isSecret && await tab.isTypingPassword(locator);
++    const mustMask = async (type: () => Promise<void>) => {
++      if (!secret.isSecret)
++        return await tab.typesPassword(type, locator);
++      await type();
++      return false;
++    };
  
      const action = async () => {
        if (params.slowly) {
          response.setIncludeSnapshot();
 -        response.addCode(`await page.${resolved}.pressSequentially(${secret.code});`);
+-        await locator.pressSequentially(secret.value, tab.actionTimeoutOptions);
++        const masked = await mustMask(() => locator.pressSequentially(secret.value, tab.actionTimeoutOptions));
 +        response.addCode(`await page.${resolved}.pressSequentially(${masked ? escapeWithQuotes(maskedText) : secret.code});`);
-         await locator.pressSequentially(secret.value, tab.actionTimeoutOptions);
        } else {
 -        response.addAction({ name: 'fill', selector, text: secret.isSecret ? `SECRET_${params.text}` : params.text });
+-        await locator.fill(secret.value, tab.actionTimeoutOptions);
++        const masked = await mustMask(() => locator.fill(secret.value, tab.actionTimeoutOptions));
 +        response.addAction({ name: 'fill', selector, text: secret.isSecret ? `SECRET_${params.text}` : masked ? maskedText : params.text });
-         await locator.fill(secret.value, tab.actionTimeoutOptions);
        }
  
-@@ -134,7 +163,7 @@ const keydown = defineTabTool({
+       if (params.submit) {
+@@ -134,8 +176,13 @@ const keydown = defineTabTool({
    },
  
    handle: async (tab, params, response) => {
 -    response.addCode(`await page.keyboard.down(${escapeWithQuotes(params.key)});`);
-+    response.addCode(`await page.keyboard.down(${escapeWithQuotes(await loggedKey(tab, params.key))});`);
-     await tab.page.keyboard.down(params.key);
+-    await tab.page.keyboard.down(params.key);
++    const key = await pressLogged(tab, params.key, () => tab.page.keyboard.down(params.key));
++    // The masked key can be one of these keys under another name, as `a` and `KeyA`.
++    if (key !== params.key)
++      namedKeysDown.delete(tab);
++    else
++      namedKeysDown.set(tab, (namedKeysDown.get(tab) ?? new Set()).add(key));
++    response.addCode(`await page.keyboard.down(${escapeWithQuotes(key)});`);
    },
  });
-@@ -154,7 +183,7 @@ const keyup = defineTabTool({
+ 
+@@ -154,8 +201,9 @@ const keyup = defineTabTool({
    },
  
    handle: async (tab, params, response) => {
 -    response.addCode(`await page.keyboard.up(${escapeWithQuotes(params.key)});`);
-+    response.addCode(`await page.keyboard.up(${escapeWithQuotes(await loggedKey(tab, params.key))});`);
      await tab.page.keyboard.up(params.key);
++    const named = namedKeysDown.get(tab)?.delete(params.key) || !mayTypeText(params.key);
++    response.addCode(`await page.keyboard.up(${escapeWithQuotes(named ? params.key : maskedText)});`);
    },
  });
+ 
 diff --git a/packages/playwright-core/src/tools/backend/logFile.ts b/packages/playwright-core/src/tools/backend/logFile.ts
 index 66bbf6efc..4615b6101 100644
 --- a/packages/playwright-core/src/tools/backend/logFile.ts
@@ -1113,7 +1156,7 @@ index cda3d0fa6..dd34957f0 100644
    drag,
    hover,
 diff --git a/packages/playwright-core/src/tools/backend/tab.ts b/packages/playwright-core/src/tools/backend/tab.ts
-index da326c272..34f34a29f 100644
+index da326c272..2b07a1325 100644
 --- a/packages/playwright-core/src/tools/backend/tab.ts
 +++ b/packages/playwright-core/src/tools/backend/tab.ts
 @@ -15,6 +15,8 @@
@@ -1121,7 +1164,7 @@ index da326c272..34f34a29f 100644
  
  import { EventEmitter } from 'events';
 +import { AtmlSession } from './atml/session';
-+import { fillsPasswordField, holdsPasswordFocus } from './atml/secrets';
++import { fillsPasswordField, holdsPasswordFocus, watchTyping } from './atml/secrets';
  import debug from 'debug';
  import { asLocator } from '@isomorphic/locatorGenerators';
  import { locatorOrSelectorAsSelector } from '@isomorphic/locatorParser';
@@ -1231,7 +1274,7 @@ index da326c272..34f34a29f 100644
        if (!param.target.match(/^(f\d+)?e\d+$/)) {
          const selector = locatorOrSelectorAsSelector('javascript', param.target, this.context.config.testIdAttribute || 'data-testid');
          const handle = await this.page.$(selector);
-@@ -557,6 +579,16 @@ export class Tab extends EventEmitter<TabEventsInterface> {
+@@ -557,6 +579,36 @@ export class Tab extends EventEmitter<TabEventsInterface> {
      }));
    }
  
@@ -1243,6 +1286,26 @@ index da326c272..34f34a29f 100644
 +    if (locator)
 +      return await locator.evaluate(fillsPasswordField, undefined, { ...this.actionTimeoutOptions, world: 'utility' }).catch(() => true);
 +    return await holdsPasswordFocus(this.page.mainFrame()).catch(() => true);
++  }
++
++  // Types, and returns whether the text must stay out of the logs. Only known
++  // afterwards: the page can move the focus to a password field meanwhile.
++  async typesPassword(type: () => Promise<void>, locator?: playwright.Locator): Promise<boolean> {
++    if (await this.isTypingPassword(locator)) {
++      await type();
++      return true;
++    }
++    const stop = await watchTyping(this.page);
++    let password = true;
++    try {
++      await type();
++    } finally {
++      // A dialog opened by the last key blocks the page.
++      await this._raceAgainstModalStates(async () => {
++        password = await stop();
++      });
++    }
++    return password;
 +  }
 +
    async waitForTimeout(time: number) {

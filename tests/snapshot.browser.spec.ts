@@ -66,6 +66,81 @@ test('every key that types a character is masked in a password field', async ({ 
   expect(logs(cli.cwd)).toContain("press('KeyA')");
 });
 
+test('text that reaches a password field while typing is masked', async ({ cli }) => {
+  const script = (code: string) => `<script>const $ = id => document.getElementById(id); ${code}</script>`;
+  const advance = `<input id="user"><input id="pw" type="password"><input id="next">`;
+  const pages = {
+    'after a character': advance + script(`$('user').oninput = e => { if (e.target.value.length === 2) $('pw').focus(); }`),
+    'on keydown': advance + script(`$('user').onkeydown = () => $('pw').focus()`),
+    'as a type change': `<input id="user">` + script(`$('user').oninput = e => e.target.type = 'password'`),
+    'in a shadow root': `<input id="user"><div id="host"></div>` + script(`$('host').attachShadow({ mode: 'open' }).innerHTML = '<input id="pw" type="password">';
+      $('user').oninput = () => $('host').shadowRoot.querySelector('input').focus()`),
+    'in an iframe': `<input id="user"><iframe srcdoc="<input id='pw' type='password'>"></iframe>` + script(`$('user').oninput = () => { frames[0].focus(); frames[0].document.querySelector('input').focus(); }`),
+  };
+  for (const [name, html] of Object.entries(pages)) {
+    await cli.open(html);
+    await cli.run('focus', 'default', ':user', '--then', 'type', 'xyS3cret');
+    expect(logs(cli.cwd), name).not.toContain('S3cret');
+  }
+  await cli.open(pages['on keydown']);
+  await cli.run('focus', 'default', ':user', '--then', 'press', 'KeyJ');
+  await cli.run('focus', 'default', ':user', '--then', 'keydown', 'KeyK', '--then', 'keyup', 'KeyK');
+  expect(await cli.run('eval', 'default', 'document.querySelector("#pw").value', '--raw')).toBe('"jk"');
+  expect(logs(cli.cwd)).not.toMatch(/Key[JK]/);
+
+  // The password field has the focus neither before nor after the text.
+  await cli.open(advance + script(`$('user').onkeydown = () => $('pw').focus(); $('pw').oninput = () => $('next').focus()`));
+  await cli.run('focus', 'default', ':user', '--then', 'type', 'Z');
+  expect(await cli.run('eval', 'default', 'document.querySelector("#pw").value', '--raw')).toBe('"Z"');
+  expect(logs(cli.cwd)).not.toContain("type('Z')");
+
+  // `fill` focuses its field, which can become a password field at that moment.
+  await cli.open(`<input id="user" onfocus="this.type = 'password'">`);
+  await cli.run('fill', 'default', ':user', 'S3cret-fill');
+  expect(logs(cli.cwd)).not.toContain('S3cret');
+
+  // The text stays readable when only the focus moves to the password field.
+  await cli.open(advance + script(`$('user').oninput = e => { if (e.target.value.length === 7) $('pw').focus(); }`));
+  await cli.run('focus', 'default', ':user', '--then', 'type', 'visible');
+  expect(logs(cli.cwd)).toContain("type('visible')");
+
+  // An iframe that is replaced matters only when it could receive the text.
+  const replaced = `<input id="user"><iframe srcdoc="<input type='password'>"></iframe>`;
+  await cli.open(replaced + script(`$('user').oninput = () => { document.querySelector('iframe').srcdoc = 'Replaced'; document.body.append(document.createElement('iframe')); }`));
+  await cli.run('focus', 'default', ':user', '--then', 'type', 'readable');
+  expect(logs(cli.cwd)).toContain("type('readable')");
+  await cli.open(replaced + script(`$('user').oninput = () => {
+    const input = frames[0].document.querySelector('input');
+    input.oninput = () => { if (input.value.length === 7) { $('user').oninput = null; $('user').focus(); document.querySelector('iframe').remove(); } };
+    frames[0].focus(); input.focus();
+  }`));
+  await cli.run('focus', 'default', ':user', '--then', 'type', 'xS3cret.');
+  expect(logs(cli.cwd)).not.toContain('S3cret');
+});
+
+test('a dialog that opens after a key does not block the command', async ({ cli }) => {
+  await cli.open(`<input id="user" onkeyup="setTimeout(() => alert('Done'))">`);
+  await cli.run('focus', 'default', ':user');
+  await cli.run('press', 'default', 'a');
+  expect(await cli.run('dialog-accept', 'default')).not.toContain('Error');
+});
+
+test('keyup does not reveal a key that keydown masked', async ({ cli }) => {
+  await cli.open('<input id="pw" type="password"><input id="user">');
+  await cli.run('focus', 'default', ':pw', '--then', 'keydown', 'KeyE', '--then', 'focus', ':user', '--then', 'keyup', 'KeyE');
+  await cli.run('focus', 'default', ':pw', '--then', 'keydown', 'KeyF');
+  await cli.run('focus', 'default', ':user', '--then', 'keyup', 'f');
+  await cli.run('focus', 'default', ':pw', '--then', 'keydown', 'Shift', '--then', 'keyup', 'Shift');
+  await cli.run('focus', 'default', ':user', '--then', 'keydown', 'KeyG', '--then', 'keyup', 'KeyG');
+  const written = logs(cli.cwd);
+  expect(written).not.toMatch(/KeyE|KeyF|'f'/);
+  expect(written.match(/up\('\*{4}'\)/g)).toHaveLength(2);
+  for (const key of ['Shift', 'KeyG']) {
+    expect(written).toContain(`down('${key}')`);
+    expect(written).toContain(`up('${key}')`);
+  }
+});
+
 test('names of elements that contain a password field do not reveal it', async ({ cli }) => {
   await cli.open(`<div id="box" role="button" onclick="void 0"><input id="pw" type="password"></div>
     <div id="visible" role="button" onclick="void 0"><input id="shown" type="text" autocomplete="new-password"></div>
