@@ -1,8 +1,36 @@
 diff --git a/packages/injected/src/ariaSnapshot.ts b/packages/injected/src/ariaSnapshot.ts
-index 42e3a0842..c5383004a 100644
+index 42e3a0842..c4bfe00f4 100644
 --- a/packages/injected/src/ariaSnapshot.ts
 +++ b/packages/injected/src/ariaSnapshot.ts
-@@ -217,6 +217,15 @@ export function generateAriaTree(rootElement: Element, publicOptions: AriaTreeOp
+@@ -53,6 +53,7 @@ type InternalOptions = {
+   renderCursorPointer?: boolean,
+   renderActive?: boolean,
+   renderBoxes?: boolean,
++  maskPasswords?: boolean,
+ };
+ 
+ function toInternalOptions(options: AriaTreeOptions): InternalOptions {
+@@ -66,6 +67,7 @@ function toInternalOptions(options: AriaTreeOptions): InternalOptions {
+       includeGenericRole: true,
+       renderActive: !options.doNotRenderActive,
+       renderCursorPointer: true,
++      maskPasswords: true,
+       renderBoxes,
+     };
+   }
+@@ -208,7 +210,10 @@ export function generateAriaTree(rootElement: Element, publicOptions: AriaTreeOp
+ 
+   roleUtils.beginAriaCaches();
+   try {
+-    visit(snapshot.root, rootElement, true);
++    if (options.maskPasswords)
++      roleUtils.withMaskedPasswords(() => visit(snapshot.root, rootElement, true));
++    else
++      visit(snapshot.root, rootElement, true);
+   } finally {
+     roleUtils.endAriaCaches();
+   }
+@@ -217,6 +222,15 @@ export function generateAriaTree(rootElement: Element, publicOptions: AriaTreeOp
    return snapshot;
  }
  
@@ -18,11 +46,20 @@ index 42e3a0842..c5383004a 100644
  function computeAriaRef(ariaNode: aria.AriaNode, options: InternalOptions) {
    if (options.refs === 'none')
      return;
+@@ -299,7 +313,7 @@ function toAriaNode(element: Element, options: InternalOptions, nameSourceElemen
+ 
+   if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+     if (element.type !== 'checkbox' && element.type !== 'radio' && element.type !== 'file')
+-      result.children = [element.value];
++      result.children = [options.maskPasswords && roleUtils.isFilledPasswordField(element) ? '****' : element.value];
+   }
+ 
+   return result;
 diff --git a/packages/injected/src/injectedScript.ts b/packages/injected/src/injectedScript.ts
-index d020ee1c1..adcb9a3a3 100644
+index d020ee1c1..44967f2a1 100644
 --- a/packages/injected/src/injectedScript.ts
 +++ b/packages/injected/src/injectedScript.ts
-@@ -21,7 +21,8 @@ import { splitTestIdAttributeNames } from '@isomorphic/locatorUtils';
+@@ -21,12 +21,13 @@ import { splitTestIdAttributeNames } from '@isomorphic/locatorUtils';
  import { parseAttributeSelector, parseSelector, stringifySelector, visitAllSelectorParts } from '@isomorphic/selectorParser';
  import { cacheNormalizedWhitespaces, normalizeWhiteSpace, trimStringWithEllipsis } from '@isomorphic/stringUtils';
  
@@ -32,6 +69,12 @@ index d020ee1c1..adcb9a3a3 100644
  import { beginDOMCaches, enclosingShadowRootOrDocument, endDOMCaches, isElementVisible, isInsideScope, parentElementOrShadowHost, setGlobalOptions } from './domUtils';
  import { Highlight } from './highlight';
  import { kLayoutSelectorNames, layoutSelectorScore } from './layoutSelectorUtils';
+ import { createRoleEngine } from './roleSelectorEngine';
+-import { beginAriaCaches, endAriaCaches, getAriaDisabled, getAriaRole, getCheckedAllowMixed, getCheckedWithoutMixed, getElementAccessibleDescription, getElementAccessibleErrorMessage, getElementAccessibleNameText, getReadonly } from './roleUtils';
++import { beginAriaCaches, endAriaCaches, getAriaDisabled, getAriaRole, getCheckedAllowMixed, getCheckedWithoutMixed, getElementAccessibleDescription, getElementAccessibleErrorMessage, getElementAccessibleNameText, getReadonly, isPasswordField, withMaskedPasswords } from './roleUtils';
+ import { SelectorEvaluatorImpl, sortInDOMOrder } from './selectorEvaluator';
+ import { generateSelector } from './selectorGenerator';
+ import { elementMatchesText, elementText, getElementLabels } from './selectorUtils';
 @@ -107,6 +108,7 @@ export class InjectedScript {
    readonly document: Document;
    readonly consoleApi: ConsoleAPI;
@@ -40,7 +83,7 @@ index d020ee1c1..adcb9a3a3 100644
  
    // Recorder must use any external dependencies through InjectedScript.
    // Otherwise it will end up with a copy of all modules it uses, and any
-@@ -145,6 +147,29 @@ export class InjectedScript {
+@@ -145,6 +147,38 @@ export class InjectedScript {
      this.utils.builtins = new UtilityScript(window, options.isUnderTest).builtins;
      this._sdkLanguage = options.sdkLanguage;
      this._frameSeq = options.frameSeq;
@@ -50,27 +93,36 @@ index d020ee1c1..adcb9a3a3 100644
 +    (window as any)[Symbol.for('browser.atml')] = {
 +      documentId,
 +      extract: (root: Element, atmlOptions: Parameters<typeof extractAtmlDom>[1]) => {
-+        if (!this._lastAriaSnapshotForQuery)
-+          this.ariaSnapshotJSON(this.document.body || this.document.documentElement, { mode: 'ai' });
 +        for (const [ref, element] of this._browserAtmlElements) {
 +          if (!element.isConnected)
 +            this._browserAtmlElements.delete(ref);
 +        }
-+        return extractAtmlDom(root, atmlOptions, element => {
++        // The aria-ref engine falls back to these elements, so extraction does
++        // not need a native snapshot of the page first.
++        const register = (element: Element) => {
 +          const ref = registerAtmlElement(element, this._frameSeq ? 'f' + this._frameSeq : '');
 +          this._browserAtmlElements.set(ref, element);
-+          this._lastAriaSnapshotForQuery!.info.set(ref, { element, nameFromContentRefs: [] });
++          this._lastAriaSnapshotForQuery?.info.set(ref, { element, nameFromContentRefs: [] });
 +          let key = keys.get(element);
 +          if (!key)
 +            keys.set(element, key = ++nextKey);
 +          return { ref, documentId, key };
-+        });
++        };
++        beginAriaCaches();
++        try {
++          const tree = withMaskedPasswords(() => extractAtmlDom(root, atmlOptions, { register, accessibleName: element => normalizeWhiteSpace(getElementAccessibleNameText(element, false)) }));
++          // One string crosses the protocol about ten times faster than the
++          // equivalent object graph.
++          return JSON.stringify({ documentId, tree });
++        } finally {
++          endAriaCaches();
++        }
 +      },
 +    };
      this._testIdAttributeNameForStrictErrorAndConsoleCodegen = options.testIdAttributeName;
      this._evaluator = new SelectorEvaluatorImpl();
      this.consoleApi = new ConsoleAPI(this);
-@@ -761,7 +786,7 @@ export class InjectedScript {
+@@ -761,7 +795,7 @@ export class InjectedScript {
  
    _createAriaRefEngine() {
      const queryAll = (root: SelectorRoot, selector: string): Element[] => {
@@ -79,6 +131,84 @@ index d020ee1c1..adcb9a3a3 100644
        return result && result.element.isConnected ? [result.element] : [];
      };
      return { queryAll };
+@@ -1278,7 +1312,8 @@ export class InjectedScript {
+ 
+     const attrs = [];
+     for (let i = 0; i < element.attributes.length; i++) {
+-      const { name, value } = element.attributes[i];
++      const { name } = element.attributes[i];
++      const value = name === 'value' && element.attributes[i].value && isPasswordField(element) ? '****' : element.attributes[i].value;
+       if (name === 'style')
+         continue;
+       if (!value && this._booleanAttributes.has(name))
+diff --git a/packages/injected/src/roleUtils.ts b/packages/injected/src/roleUtils.ts
+index 3b274129d..c8d22566c 100644
+--- a/packages/injected/src/roleUtils.ts
++++ b/packages/injected/src/roleUtils.ts
+@@ -684,6 +684,28 @@ function insideTargetElement(options: AccessibleNameOptions) {
+   return options.embeddedInTargetElement === 'self' || options.embeddedInTargetElement === 'descendant';
+ }
+ 
++export function isPasswordField(element: Element): element is HTMLInputElement {
++  return element instanceof HTMLInputElement &&
++    (element.type === 'password' || /\b(?:current|new)-password\b/i.test(element.getAttribute('autocomplete') || ''));
++}
++
++export function isFilledPasswordField(element: Element): boolean {
++  return isPasswordField(element) && !!element.value;
++}
++
++let maskPasswords = false;
++
++/** Accessible names computed by the callback show passwords as `****`. */
++export function withMaskedPasswords<T>(callback: () => T): T {
++  const previous = maskPasswords;
++  maskPasswords = true;
++  try {
++    return callback();
++  } finally {
++    maskPasswords = previous;
++  }
++}
++
+ function getTextAlternativeInternal(element: Element, options: AccessibleNameOptions): CompositeString {
+   if (options.visitedElements.has(element))
+     return emptyCompositeString();
+@@ -746,6 +768,10 @@ function getTextAlternativeInternal(element: Element, options: AccessibleNameOpt
+     const isOwnLabel = [...(element as (HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement)).labels || []].includes(element as any);
+     const isOwnLabelledBy = (labelledBy || []).includes(element);
+     if (!isOwnLabel && !isOwnLabelledBy) {
++      if (maskPasswords && isFilledPasswordField(element)) {
++        options.visitedElements.add(element);
++        return compositeString('****', element, options.collectElements);
++      }
+       // Searchbox is a subclass of textbox, so it is handled the same way.
+       if (role === 'textbox' || role === 'searchbox') {
+         options.visitedElements.add(element);
+diff --git a/packages/injected/src/selectorGenerator.ts b/packages/injected/src/selectorGenerator.ts
+index fd6f85f9b..f13627fec 100644
+--- a/packages/injected/src/selectorGenerator.ts
++++ b/packages/injected/src/selectorGenerator.ts
+@@ -18,7 +18,7 @@ import { splitTestIdAttributeNames } from '@isomorphic/locatorUtils';
+ import { escapeForAttributeSelector, escapeForTextSelector, escapeRegExp, quoteCSSAttributeValue } from '@isomorphic/stringUtils';
+ 
+ import { beginDOMCaches, closestCrossShadow, endDOMCaches, isElementVisible, isInsideScope, parentElementOrShadowHost } from './domUtils';
+-import { beginAriaCaches, endAriaCaches, getAriaRole, getElementAccessibleDescription, getElementAccessibleName } from './roleUtils';
++import { beginAriaCaches, endAriaCaches, getAriaRole, getElementAccessibleDescription, getElementAccessibleName, isFilledPasswordField } from './roleUtils';
+ import { elementText, getElementLabels } from './selectorUtils';
+ 
+ import type { InjectedScript } from './injectedScript';
+@@ -320,7 +320,9 @@ function buildTextCandidates(injectedScript: InjectedScript, element: Element, i
+   const ariaRole = getAriaRole(element);
+   if (ariaRole && !['none', 'presentation'].includes(ariaRole)) {
+     const accessibleName = getElementAccessibleName(element, false);
+-    const ariaName = options.noText && accessibleName.derivedFromContent ? '' : accessibleName.text;
++    // Locators are written to logs: never use a name that contains a password.
++    const holdsPassword = [...accessibleName.elements || []].some(source => source !== element && isFilledPasswordField(source));
++    const ariaName = holdsPassword || (options.noText && accessibleName.derivedFromContent) ? '' : accessibleName.text;
+     const accessibleDescription = getElementAccessibleDescription(element, false);
+     const ariaDescription = options.noText && accessibleDescription.derivedFromContent ? '' : accessibleDescription.text;
+     // \p{Co} means "Private Use" characters - these are often used for icon fonts and make for bad locators.
 diff --git a/packages/playwright-core/src/server/browserContext.ts b/packages/playwright-core/src/server/browserContext.ts
 index cd59af0ba..fcb741e95 100644
 --- a/packages/playwright-core/src/server/browserContext.ts
@@ -110,6 +240,29 @@ index 93929394b..5ba6dba6d 100644
          // Chromium does not preserve header overrides between redirects, so we have to do it ourselves.
          headersOverride = redirectedFrom?._originalRequestRoute?._alreadyContinuedParams?.headers;
          if (headersOverride) {
+diff --git a/packages/playwright-core/src/server/dom.ts b/packages/playwright-core/src/server/dom.ts
+index b0f370d99..5172a17f5 100644
+--- a/packages/playwright-core/src/server/dom.ts
++++ b/packages/playwright-core/src/server/dom.ts
+@@ -626,7 +626,8 @@ export class ElementHandle<T extends Node = Node> extends js.JSHandle<T> {
+   }
+ 
+   async _fill(progress: Progress, value: string, options: types.CommonActionOptions, frameVisible: boolean, box?: types.Rect): Promise<'error:notconnected' | 'done'> {
+-    progress.log(`  fill("${value}")`);
++    // Error messages include this log: the text may be a password.
++    progress.log(`  fill("${value ? '****' : ''}")`);
+     return await this._retryAction(progress, 'fill', async progress => {
+       await this.instrumentation.onBeforeInputAction(progress, this, undefined, box);
+       if (!options.force)
+@@ -803,7 +804,7 @@ export class ElementHandle<T extends Node = Node> extends js.JSHandle<T> {
+   }
+ 
+   async _type(progress: Progress, text: string, options: { delay?: number }, box?: types.Rect): Promise<'error:notconnected' | 'done'> {
+-    progress.log(`elementHandle.type("${text}")`);
++    progress.log(`elementHandle.type("${text ? '****' : ''}")`);
+     await this.instrumentation.onBeforeInputAction(progress, this, undefined, box);
+     const result = await this._focus(progress, true /* resetSelectionIfNotFocused */);
+     if (result !== 'done')
 diff --git a/packages/playwright-core/src/server/network.ts b/packages/playwright-core/src/server/network.ts
 index d25f34264..3ed6d7cf4 100644
 --- a/packages/playwright-core/src/server/network.ts
@@ -128,7 +281,7 @@ index d25f34264..3ed6d7cf4 100644
      if (nextHandler) {
        this._currentHandler = nextHandler;
 diff --git a/packages/playwright-core/src/tools/backend/browserBackend.ts b/packages/playwright-core/src/tools/backend/browserBackend.ts
-index 2c21b83ca..f5d1f439b 100644
+index 2c21b83ca..57ad9c5b3 100644
 --- a/packages/playwright-core/src/tools/backend/browserBackend.ts
 +++ b/packages/playwright-core/src/tools/backend/browserBackend.ts
 @@ -119,7 +119,7 @@ export class BrowserBackend extends EventEmitter<{ disconnected: [], dynamictool
@@ -136,12 +289,12 @@ index 2c21b83ca..f5d1f439b 100644
      const cwd = rawArguments._meta?.cwd;
      const raw = !!rawArguments._meta?.raw;
 -    const response = new Response(context, name, parsedArguments, { relativeTo: cwd, raw, json });
-+    const response = new Response(context, name, parsedArguments, { relativeTo: cwd, raw, json, format: rawArguments._meta?.format, inline: rawArguments._meta?.inline, atmlConfig: rawArguments._meta?.atmlConfig, chainSnapshot: rawArguments._meta?.chainSnapshot });
++    const response = new Response(context, name, parsedArguments, { relativeTo: cwd, raw, json, format: rawArguments._meta?.format, inline: rawArguments._meta?.inline, diff: rawArguments._meta?.diff, atmlConfig: rawArguments._meta?.atmlConfig, chainSnapshot: rawArguments._meta?.chainSnapshot });
      context.setRunningTool(name);
      let responseObject: mcpServer.CallToolResult & { isClose?: boolean };
      try {
 diff --git a/packages/playwright-core/src/tools/backend/context.ts b/packages/playwright-core/src/tools/backend/context.ts
-index 132f7e790..513aeae4b 100644
+index 132f7e790..da3f15eaa 100644
 --- a/packages/playwright-core/src/tools/backend/context.ts
 +++ b/packages/playwright-core/src/tools/backend/context.ts
 @@ -27,6 +27,11 @@ import { playwright } from '../../inprocess';
@@ -243,7 +396,7 @@ index 132f7e790..513aeae4b 100644
    }
  
 +  private _navigationError(url: string): Error {
-+    return new Error(`Navigation blocked by navigation.allowed_urls: ${url}. Configure navigation.allowed_urls in ${this._navigationConfigPath}. Close and reopen the browser session after changing this file.`);
++    return new Error(`Navigation blocked by navigation.allowed_urls: ${url}. Only the user may change this list: ask them to add the site to navigation.allowed_urls in ${this._navigationConfigPath}; agents must not edit it. Close and reopen the browser session after changing this file.`);
 +  }
 +
    checkUrlAllowed(url: string) {
@@ -289,7 +442,7 @@ index 132f7e790..513aeae4b 100644
    const resolvedFile = path.resolve(outputDir(options), fileName);
    await checkFile(options, resolvedFile, flags);
 diff --git a/packages/playwright-core/src/tools/backend/find.ts b/packages/playwright-core/src/tools/backend/find.ts
-index 3251df89b..4c9d82f18 100644
+index 3251df89b..66738a609 100644
 --- a/packages/playwright-core/src/tools/backend/find.ts
 +++ b/packages/playwright-core/src/tools/backend/find.ts
 @@ -17,6 +17,7 @@
@@ -300,13 +453,14 @@ index 3251df89b..4c9d82f18 100644
  
  // Number of context lines to show around each match, like `grep -C`.
  const contextLines = 3;
-@@ -29,26 +30,23 @@ const find = defineTabTool({
+@@ -29,26 +30,24 @@ const find = defineTabTool({
      description: 'Search the accessibility snapshot of the current page for text or a regular expression. Returns matching snapshot nodes with a few lines of surrounding context (like search snippets), each shown under its path from the root of the tree, which is cheaper than capturing the whole snapshot when you only need to locate an element and its ref.',
      inputSchema: z.object({
        text: z.string().optional().describe('Plain text to search for in the page snapshot (case-insensitive substring match). Provide either text or regex, not both.'),
 -      regex: z.string().optional().refine(v => !v || isValidRegex(v), { message: 'Invalid regular expression' }).describe('Regular expression to search for in the page snapshot. Matching is case-sensitive by default; wrap the pattern in slashes to add flags, e.g. "/error/i" for case-insensitive. Provide either text or regex, not both.'),
 +      regex: z.string().optional().refine(v => !v || !findQueryError(undefined, v), { message: `Invalid regular expression. ${findUsage}` }).describe('Regular expression to search for in the page snapshot. Matching is case-sensitive by default; wrap the pattern in slashes to add flags, e.g. "/error/i" for case-insensitive. Provide either text or regex, not both.'),
        filename: z.string().optional().describe('Save results to a file instead of returning them in the response. Relative file names are resolved against the workspace root.'),
++      urls: z.boolean().optional().describe('Show link URLs (ATML)'),
      }),
      type: 'readOnly',
    },
@@ -332,16 +486,16 @@ index 3251df89b..4c9d82f18 100644
        query = String(re);
        matches = line => {
          re.lastIndex = 0;
-@@ -60,7 +58,7 @@ const find = defineTabTool({
+@@ -60,7 +59,7 @@ const find = defineTabTool({
        matches = line => line.toLowerCase().includes(needle);
      }
  
 -    const snapshot = await tab.page.ariaSnapshot({ mode: 'ai' });
-+    const snapshot = response.snapshotFormat === 'atml' ? await tab.atml.capture(response.workspace, undefined, undefined, undefined, response.atmlConfigPath) : await tab.page.ariaSnapshot({ mode: 'ai' });
++    const snapshot = response.snapshotFormat === 'atml' ? (await tab.atml.capture(response.workspace, { urls: params.urls, configPath: response.atmlConfigPath })).text : await tab.page.ariaSnapshot({ mode: 'ai' });
      const lines = snapshot.split('\n');
      const indents = lines.map(indentOf);
      const matchedLines: number[] = [];
-@@ -111,22 +109,6 @@ const find = defineTabTool({
+@@ -111,22 +110,6 @@ const find = defineTabTool({
    },
  });
  
@@ -365,18 +519,88 @@ index 3251df89b..4c9d82f18 100644
    return line.length - line.trimStart().length;
  }
 diff --git a/packages/playwright-core/src/tools/backend/keyboard.ts b/packages/playwright-core/src/tools/backend/keyboard.ts
-index f8f3abd27..00205b92d 100644
+index f8f3abd27..aa822212b 100644
 --- a/packages/playwright-core/src/tools/backend/keyboard.ts
 +++ b/packages/playwright-core/src/tools/backend/keyboard.ts
-@@ -64,6 +64,8 @@ const pressSequentially = defineTabTool({
+@@ -19,6 +19,16 @@ import { escapeWithQuotes } from '@isomorphic/stringUtils';
+ import { defineTabTool } from './tool';
+ import { elementSchema } from './snapshot';
+ 
++import type { Tab } from './tab';
++
++// Code logs are written to disk: passwords must not end up in them.
++const maskedText = '****';
++
++async function loggedKey(tab: Tab, key: string): Promise<string> {
++  const typesCharacter = /^(?:Shift\+)?.$/u.test(key);
++  return typesCharacter && await tab.isTypingPassword() ? maskedText : key;
++}
++
+ const press = defineTabTool({
+   capability: 'core-input',
+ 
+@@ -33,8 +43,9 @@ const press = defineTabTool({
+   },
+ 
    handle: async (tab, params, response) => {
-     response.addCode(`// Press ${params.text}`);
-     response.addCode(`await page.keyboard.type(${escapeWithQuotes(params.text)});`);
+-    response.addCode(`// Press ${params.key}`);
+-    response.addCode(`await page.keyboard.press(${escapeWithQuotes(params.key)});`);
++    const key = await loggedKey(tab, params.key);
++    response.addCode(`// Press ${key}`);
++    response.addCode(`await page.keyboard.press(${escapeWithQuotes(key)});`);
+     if (params.key === 'Enter') {
+       response.setIncludeSnapshot();
+       await tab.waitForCompletion(async () => {
+@@ -62,8 +73,11 @@ const pressSequentially = defineTabTool({
+   },
+ 
+   handle: async (tab, params, response) => {
+-    response.addCode(`// Press ${params.text}`);
+-    response.addCode(`await page.keyboard.type(${escapeWithQuotes(params.text)});`);
++    const text = await tab.isTypingPassword() ? maskedText : params.text;
++    response.addCode(`// Press ${text}`);
++    response.addCode(`await page.keyboard.type(${escapeWithQuotes(text)});`);
 +    if (response.snapshotFormat === 'atml')
 +      response.setIncludeSnapshot();
      await tab.page.keyboard.type(params.text);
      if (params.submit) {
        response.addCode(`await page.keyboard.press('Enter');`);
+@@ -94,14 +108,15 @@ const type = defineTabTool({
+   handle: async (tab, params, response) => {
+     const { locator, resolved, selector } = await tab.targetLocator(params);
+     const secret = tab.context.lookupSecret(params.text);
++    const masked = !secret.isSecret && await tab.isTypingPassword(locator);
+ 
+     const action = async () => {
+       if (params.slowly) {
+         response.setIncludeSnapshot();
+-        response.addCode(`await page.${resolved}.pressSequentially(${secret.code});`);
++        response.addCode(`await page.${resolved}.pressSequentially(${masked ? escapeWithQuotes(maskedText) : secret.code});`);
+         await locator.pressSequentially(secret.value, tab.actionTimeoutOptions);
+       } else {
+-        response.addAction({ name: 'fill', selector, text: secret.isSecret ? `SECRET_${params.text}` : params.text });
++        response.addAction({ name: 'fill', selector, text: secret.isSecret ? `SECRET_${params.text}` : masked ? maskedText : params.text });
+         await locator.fill(secret.value, tab.actionTimeoutOptions);
+       }
+ 
+@@ -134,7 +149,7 @@ const keydown = defineTabTool({
+   },
+ 
+   handle: async (tab, params, response) => {
+-    response.addCode(`await page.keyboard.down(${escapeWithQuotes(params.key)});`);
++    response.addCode(`await page.keyboard.down(${escapeWithQuotes(await loggedKey(tab, params.key))});`);
+     await tab.page.keyboard.down(params.key);
+   },
+ });
+@@ -154,7 +169,7 @@ const keyup = defineTabTool({
+   },
+ 
+   handle: async (tab, params, response) => {
+-    response.addCode(`await page.keyboard.up(${escapeWithQuotes(params.key)});`);
++    response.addCode(`await page.keyboard.up(${escapeWithQuotes(await loggedKey(tab, params.key))});`);
+     await tab.page.keyboard.up(params.key);
+   },
+ });
 diff --git a/packages/playwright-core/src/tools/backend/logFile.ts b/packages/playwright-core/src/tools/backend/logFile.ts
 index 66bbf6efc..4615b6101 100644
 --- a/packages/playwright-core/src/tools/backend/logFile.ts
@@ -428,10 +652,10 @@ index 66bbf6efc..4615b6101 100644
      const logLine = `[${String(relativeTime).padStart(8, ' ')}ms] ${this._context.redactSecrets(text)}\n`;
      await fs.promises.appendFile(this._file, logLine);
 diff --git a/packages/playwright-core/src/tools/backend/response.ts b/packages/playwright-core/src/tools/backend/response.ts
-index 9a8a99f51..158a9fe03 100644
+index 9a8a99f51..ba652ba6a 100644
 --- a/packages/playwright-core/src/tools/backend/response.ts
 +++ b/packages/playwright-core/src/tools/backend/response.ts
-@@ -18,11 +18,11 @@ import fs from 'fs';
+@@ -18,14 +18,15 @@ import fs from 'fs';
  import path from 'path';
  
  import debug from 'debug';
@@ -445,7 +669,11 @@ index 9a8a99f51..158a9fe03 100644
  
  import type * as playwright from '../../..';
  import type * as actions from '@isomorphic/codegen/actions';
-@@ -43,6 +43,7 @@ type SectionContent = string[] | { json: unknown };
++import type { AtmlCapture } from './atml/session';
+ import type { CodeItem } from './codegen';
+ import type { TabHeader } from './tab';
+ import type { CallToolResult, ImageContent, TextContent } from '@modelcontextprotocol/sdk/types.js';
+@@ -43,6 +44,7 @@ type SectionContent = string[] | { json: unknown };
  
  type Section = {
    title: string;
@@ -453,18 +681,23 @@ index 9a8a99f51..158a9fe03 100644
    key?: string; // Property name in the json output, defaults to the lower-cased title.
    content: SectionContent;
    isError?: boolean;
-@@ -61,6 +62,10 @@ export class Response {
+@@ -59,8 +61,15 @@ export class Response {
+   private _includeSnapshotRoot: playwright.Locator | undefined;
+   private _includeSnapshotDepth: number | undefined;
    private _includeSnapshotBoxes: boolean | undefined;
++  private _includeSnapshotUrls: boolean | undefined;
    private _isClose: boolean = false;
  
 +  readonly snapshotFormat: 'atml' | 'yaml';
 +  readonly snapshotInline: boolean;
++  // Explicit --diff / --no-diff; the TOML configuration decides otherwise.
++  private _diff: boolean | undefined;
 +  readonly atmlConfigPath: string | undefined;
 +  readonly workspace: string;
    readonly toolName: string;
    readonly toolArgs: Record<string, any>;
    private _clientWorkspace: string;
-@@ -68,12 +73,19 @@ export class Response {
+@@ -68,12 +77,20 @@ export class Response {
    private _raw: boolean;
    private _json: boolean;
    private _writtenFiles = new Set<string>();
@@ -472,7 +705,7 @@ index 9a8a99f51..158a9fe03 100644
 +  private _chainSnapshot: 'intermediate' | 'final' | undefined;
  
 -  constructor(context: Context, toolName: string, toolArgs: Record<string, any>, options?: { relativeTo?: string, raw?: boolean, json?: boolean }) {
-+  constructor(context: Context, toolName: string, toolArgs: Record<string, any>, options?: { relativeTo?: string, raw?: boolean, json?: boolean, format?: 'atml' | 'yaml', inline?: boolean, atmlConfig?: string, chainSnapshot?: 'intermediate' | 'final' }) {
++  constructor(context: Context, toolName: string, toolArgs: Record<string, any>, options?: { relativeTo?: string, raw?: boolean, json?: boolean, format?: 'atml' | 'yaml', inline?: boolean, diff?: boolean, atmlConfig?: string, chainSnapshot?: 'intermediate' | 'final' }) {
      this._context = context;
      this.toolName = toolName;
      this.toolArgs = toolArgs;
@@ -480,12 +713,13 @@ index 9a8a99f51..158a9fe03 100644
 +    this.workspace = this._clientWorkspace;
 +    this.snapshotFormat = options?.format || 'yaml';
 +    this.snapshotInline = !!options?.inline;
++    this._diff = options?.diff;
 +    this.atmlConfigPath = options?.atmlConfig;
 +    this._chainSnapshot = options?.chainSnapshot;
      this._json = options?.json ?? false;
      this._raw = this._json || (options?.raw ?? false);
    }
-@@ -83,7 +95,7 @@ export class Response {
+@@ -83,7 +100,7 @@ export class Response {
        return path.resolve(fileName);
      const rel = path.relative(this._clientWorkspace, fileName);
      // Prefix bare filenames with `./` so they're not mistaken for living in
@@ -494,7 +728,7 @@ index 9a8a99f51..158a9fe03 100644
      if (path.dirname(rel) === '.' && !rel.startsWith('.'))
        return './' + rel;
      return rel;
-@@ -93,6 +105,8 @@ export class Response {
+@@ -93,6 +110,8 @@ export class Response {
      let fileName: string;
      if (template.suggestedFilename)
        fileName = await this.resolveClientFilename(template.suggestedFilename);
@@ -503,7 +737,7 @@ index 9a8a99f51..158a9fe03 100644
      else
        fileName = await this._context.outputFile(template, { origin: 'llm' });
      await fs.promises.mkdir(path.dirname(fileName), { recursive: true });
-@@ -101,6 +115,14 @@ export class Response {
+@@ -101,6 +120,14 @@ export class Response {
      return { fileName, relativeName, printableLink };
    }
  
@@ -518,7 +752,29 @@ index 9a8a99f51..158a9fe03 100644
    async resolveClientFilename(filename: string): Promise<string> {
      return await this._context.workspaceFile(filename, this._clientWorkspace);
    }
-@@ -198,6 +220,21 @@ export class Response {
+@@ -161,18 +188,19 @@ export class Response {
+     this._includeSnapshotBoxes = this._context.config.snapshot?.boxes;
+   }
+ 
+-  setIncludeFullSnapshot(includeSnapshotFileName?: string, root?: playwright.Locator, depth?: number, boxes?: boolean) {
++  setIncludeFullSnapshot(includeSnapshotFileName?: string, root?: playwright.Locator, depth?: number, boxes?: boolean, urls?: boolean) {
+     this._includeSnapshot = 'explicit';
+     this._includeSnapshotFileName = includeSnapshotFileName;
+     this._includeSnapshotDepth = depth;
+     this._includeSnapshotBoxes = boxes ?? this._context.config.snapshot?.boxes;
+     this._includeSnapshotRoot = root;
++    this._includeSnapshotUrls = urls;
+   }
+ 
+   async serialize(): Promise<CallToolResult> {
+     const allSections = await this._build();
+     await this._enforceOutputBudget();
+-    const rawSections = ['Error', 'Result', 'WebMCP tools', 'Snapshot'] as const;
++    const rawSections = ['Error', 'Result', 'WebMCP tools', 'Snapshot', 'Changes'] as const;
+     const sections = this._raw ? allSections.filter(section => rawSections.includes(section.title as typeof rawSections[number])) : allSections;
+ 
+     const isError = sections.some(section => section.isError);
+@@ -198,6 +226,21 @@ export class Response {
          }
        }
        serializedText = JSON.stringify(payload, null, 2);
@@ -540,7 +796,38 @@ index 9a8a99f51..158a9fe03 100644
      } else {
        const text: string[] = [];
        for (const section of sections) {
-@@ -281,16 +318,23 @@ export class Response {
+@@ -233,6 +276,30 @@ export class Response {
+     };
+   }
+ 
++  // Every emitted snapshot becomes the baseline of the next comparison, whether
++  // or not its changes are printed.
++  private _renderChanges(capture: AtmlCapture): string[] | undefined {
++    const explicit = this._includeSnapshot === 'explicit';
++    const scope = JSON.stringify([
++      this._includeSnapshotRoot ? this.toolArgs.target : null, this._includeSnapshotDepth ?? null,
++      !!this._includeSnapshotBoxes, !!this._includeSnapshotUrls, this.atmlConfigPath ?? null,
++    ]);
++    const changes = this._context.currentTabOrDie().atml.changes(scope, capture);
++    const byDefault = this._diff === undefined;
++    if (this.snapshotInline || !(this._diff ?? (capture.diff && !explicit)))
++      return;
++    if (changes === 'new')
++      return byDefault ? undefined : ['No earlier snapshot of this document to compare with. Read the full snapshot.'];
++    if (changes === 'extensive')
++      return ['Most of the page changed. Read the full snapshot.'];
++    if (!changes.length)
++      return ['No changes since the previous snapshot.'];
++    const maxLines = 200;
++    if (changes.length > maxLines)
++      return [...changes.slice(0, maxLines), `... ${changes.length - maxLines} more lines, see the full snapshot.`];
++    return changes;
++  }
++
+   private async _enforceOutputBudget(): Promise<void> {
+     const maxSize = this._context.config.outputMaxSize;
+     if (!maxSize)
+@@ -281,16 +348,23 @@ export class Response {
      // Code
      const codegen = this._context.config.codegen ?? 'typescript';
      if (codegen !== 'none' && this._code.length) {
@@ -554,7 +841,7 @@ index 9a8a99f51..158a9fe03 100644
  
 +    // Chains refresh aliases at each step and end with the current page even
 +    // when an action (e.g. Tab) normally does not request a snapshot.
-+    if (this._chainSnapshot && this._includeSnapshot === 'none' && this._context.currentTab())
++    if ((this._chainSnapshot || this._diff) && this._includeSnapshot === 'none' && this._context.currentTab())
 +      this.setIncludeSnapshot();
 +
      // Render tab titles upon changes or when more than one tab.
@@ -564,11 +851,11 @@ index 9a8a99f51..158a9fe03 100644
      const updateWebMCP = this._includeSnapshot !== 'none'; // Collect the page's WebMCP tools whenever a snapshot is taken anyway.
      const logRelativeTo = this._context.config.filePaths === 'absolute' ? undefined : this._clientWorkspace;
 -    const tabSnapshot = this._context.currentTab() ? await this._context.currentTabOrDie().captureSnapshot(this._includeSnapshotRoot, this._includeSnapshotDepth, this._includeSnapshotBoxes, logRelativeTo, ariaFormat, updateWebMCP) : undefined;
-+    const tabSnapshot = this._context.currentTab() ? await this._context.currentTabOrDie().captureSnapshot(this._includeSnapshotRoot, this._includeSnapshotDepth, this._includeSnapshotBoxes, logRelativeTo, ariaFormat, updateWebMCP, this.snapshotFormat === 'atml' ? { cwd: this.workspace, configPath: this.atmlConfigPath } : undefined) : undefined;
++    const tabSnapshot = this._context.currentTab() ? await this._context.currentTabOrDie().captureSnapshot(this._includeSnapshotRoot, this._includeSnapshotDepth, this._includeSnapshotBoxes, logRelativeTo, ariaFormat, updateWebMCP, this.snapshotFormat === 'atml' ? { cwd: this.workspace, configPath: this.atmlConfigPath, urls: this._includeSnapshotUrls } : undefined) : undefined;
      const tabHeaders = await Promise.all(this._context.tabs().map(tab => tab.headerSnapshot()));
      if (this._includeSnapshot !== 'none' || tabHeaders.some(header => header.changed)) {
        if (tabHeaders.length !== 1)
-@@ -303,7 +347,9 @@ export class Response {
+@@ -303,7 +377,9 @@ export class Response {
        addSection('Modal state', renderModalStates(this._context.config, tabSnapshot.modalStates));
  
      // Handle tab snapshot and WebMCP tools.
@@ -579,7 +866,7 @@ index 9a8a99f51..158a9fe03 100644
        const webmcpListing = this._context.currentTab()?.webmcpTools();
        if (!snapshotToFile && tabSnapshot.ariaSnapshotJSON !== undefined) {
          if (webmcpListing?.tools.length)
-@@ -314,12 +360,18 @@ export class Response {
+@@ -314,13 +390,22 @@ export class Response {
          if (webmcpListing?.tools.length)
            ariaSnapshot = renderWebMCPToolsYaml(webmcpListing).join('\n') + '\n\n' + ariaSnapshot;
          if (snapshotToFile) {
@@ -598,8 +885,12 @@ index 9a8a99f51..158a9fe03 100644
 -          addSection('Snapshot', [ariaSnapshot], 'yaml');
 +          addSection('Snapshot', [ariaSnapshot], this.snapshotFormat === 'yaml' ? 'yaml' : undefined);
          }
++        const changes = tabSnapshot.atml ? this._renderChanges(tabSnapshot.atml) : undefined;
++        if (changes)
++          addSection('Changes', changes);
        }
      }
+ 
 diff --git a/packages/playwright-core/src/tools/backend/runCode.ts b/packages/playwright-core/src/tools/backend/runCode.ts
 index cfe8d84b7..3f6c07447 100644
 --- a/packages/playwright-core/src/tools/backend/runCode.ts
@@ -626,10 +917,27 @@ index a51091e8e..6b27b15a9 100644
    scale: z.enum(['css', 'device']).default('css').describe('Image resolution scale. "css" produces a screenshot sized in CSS pixels (smaller, consistent across devices). "device" produces a high-resolution screenshot using device pixels (larger, accounts for the device pixel ratio). Default is css.'),
  });
 diff --git a/packages/playwright-core/src/tools/backend/snapshot.ts b/packages/playwright-core/src/tools/backend/snapshot.ts
-index cda3d0fa6..39df58c11 100644
+index cda3d0fa6..dd34957f0 100644
 --- a/packages/playwright-core/src/tools/backend/snapshot.ts
 +++ b/packages/playwright-core/src/tools/backend/snapshot.ts
-@@ -61,6 +61,41 @@ const clickSchema = elementSchema.extend({
+@@ -43,6 +43,7 @@ const snapshot = defineTabTool({
+       filename: z.string().optional().describe('Save snapshot to a file instead of returning it in the response. Relative file names are resolved against the workspace root.'),
+       depth: z.number().optional().describe('Limit the depth of the snapshot tree'),
+       boxes: z.boolean().optional().describe('Include each element\'s bounding box as [box=x,y,width,height] in the snapshot. Coordinates are viewport-relative, in CSS pixels (Element.getBoundingClientRect)'),
++      urls: z.boolean().optional().describe('Show link URLs (ATML)'),
+     }),
+     type: 'readOnly',
+   },
+@@ -51,7 +52,7 @@ const snapshot = defineTabTool({
+     let resolved: { locator: playwright.Locator | undefined, resolved: string } = { locator: undefined, resolved: '' };
+     if (params.target)
+       resolved = await tab.targetLocator({ target: params.target });
+-    response.setIncludeFullSnapshot(params.filename, resolved.locator, params.depth, params.boxes);
++    response.setIncludeFullSnapshot(params.filename, resolved.locator, params.depth, params.boxes, params.urls);
+   },
+ });
+ 
+@@ -61,6 +62,41 @@ const clickSchema = elementSchema.extend({
    modifiers: z.array(z.enum(['Alt', 'Control', 'ControlOrMeta', 'Meta', 'Shift'])).optional().describe('Modifier keys to press'),
  });
  
@@ -671,7 +979,7 @@ index cda3d0fa6..39df58c11 100644
  const click = defineTabTool({
    capability: 'core',
    schema: {
-@@ -88,12 +123,26 @@ const click = defineTabTool({
+@@ -88,12 +124,26 @@ const click = defineTabTool({
        clickCount: params.doubleClick ? 2 : 1,
      });
  
@@ -704,7 +1012,7 @@ index cda3d0fa6..39df58c11 100644
    },
  });
  
-@@ -227,6 +276,7 @@ const uncheck = defineTabTool({
+@@ -227,6 +277,7 @@ const uncheck = defineTabTool({
  
  export default [
    snapshot,
@@ -713,18 +1021,34 @@ index cda3d0fa6..39df58c11 100644
    drag,
    hover,
 diff --git a/packages/playwright-core/src/tools/backend/tab.ts b/packages/playwright-core/src/tools/backend/tab.ts
-index da326c272..fa286aa31 100644
+index da326c272..ed9ce4a11 100644
 --- a/packages/playwright-core/src/tools/backend/tab.ts
 +++ b/packages/playwright-core/src/tools/backend/tab.ts
-@@ -15,6 +15,7 @@
+@@ -15,6 +15,8 @@
   */
  
  import { EventEmitter } from 'events';
 +import { AtmlSession } from './atml/session';
++import { isPasswordField, holdsPasswordFocus } from './atml/secrets';
  import debug from 'debug';
  import { asLocator } from '@isomorphic/locatorGenerators';
  import { locatorOrSelectorAsSelector } from '@isomorphic/locatorParser';
-@@ -94,6 +95,7 @@ type TabSnapshot = {
+@@ -29,6 +31,7 @@ import { uploadFile } from './files';
+ import { listWebMCPTools } from './webmcp';
+ 
+ import type { AriaSnapshotJSON } from '@isomorphic/ariaSnapshot';
++import type { AtmlCapture } from './atml/session';
+ import type { Disposable } from '@isomorphic/disposable';
+ import type { Context, ContextConfig } from './context';
+ import type { WebMCPListing } from './webmcp';
+@@ -88,12 +91,14 @@ export type TabHeader = {
+ type TabSnapshot = {
+   ariaSnapshot: string;
+   ariaSnapshotJSON?: AriaSnapshotJSON;
++  atml?: AtmlCapture;
+   modalStates: ModalState[];
+   events: EventEntry[];
+   consoleLink?: string;
  };
  
  export class Tab extends EventEmitter<TabEventsInterface> {
@@ -732,7 +1056,7 @@ index da326c272..fa286aa31 100644
    readonly context: Context;
    readonly page: playwright.Page;
    private _lastHeader: TabHeader = { title: 'about:blank', url: 'about:blank', current: false, crashed: false, console: { total: 0, warnings: 0, errors: 0 } };
-@@ -116,6 +118,7 @@ export class Tab extends EventEmitter<TabEventsInterface> {
+@@ -116,6 +121,7 @@ export class Tab extends EventEmitter<TabEventsInterface> {
      super();
      this.context = context;
      this.page = page;
@@ -740,7 +1064,7 @@ index da326c272..fa286aa31 100644
      this._onPageClose = onPageClose;
      const p = page;
      this._disposables = [
-@@ -143,7 +146,7 @@ export class Tab extends EventEmitter<TabEventsInterface> {
+@@ -143,7 +149,7 @@ export class Tab extends EventEmitter<TabEventsInterface> {
      // eslint-disable-next-line no-restricted-syntax
      (page as any)[tabSymbol] = this;
      const wallTime = Date.now();
@@ -749,7 +1073,7 @@ index da326c272..fa286aa31 100644
      this._initializedPromise = this._initialize();
      this.actionTimeoutOptions = { timeout: context.config.timeouts?.action };
      this.navigationTimeoutOptions = { timeout: context.config.timeouts?.navigation };
-@@ -247,7 +250,7 @@ export class Tab extends EventEmitter<TabEventsInterface> {
+@@ -247,7 +253,7 @@ export class Tab extends EventEmitter<TabEventsInterface> {
    private _resetLogs() {
      const wallTime = Date.now();
      this._consoleLog.stop();
@@ -758,7 +1082,7 @@ index da326c272..fa286aa31 100644
    }
  
    private _handleRequest(request: playwright.Request) {
-@@ -293,13 +296,20 @@ export class Tab extends EventEmitter<TabEventsInterface> {
+@@ -293,13 +299,20 @@ export class Tab extends EventEmitter<TabEventsInterface> {
      this._onPageClose(this);
    }
  
@@ -781,27 +1105,28 @@ index da326c272..fa286aa31 100644
        consoleCounts = await this.consoleMessageCount();
      }
      const newHeader: TabHeader = {
-@@ -431,7 +441,7 @@ export class Tab extends EventEmitter<TabEventsInterface> {
+@@ -431,7 +444,7 @@ export class Tab extends EventEmitter<TabEventsInterface> {
      this._requests.length = 0;
    }
  
 -  async captureSnapshot(root: playwright.Locator | undefined, depth: number | undefined, boxes: boolean | undefined, relativeTo: string | undefined, ariaFormat: 'none' | 'text' | 'json' = 'text', updateWebMCP: boolean = false): Promise<TabSnapshot> {
-+  async captureSnapshot(root: playwright.Locator | undefined, depth: number | undefined, boxes: boolean | undefined, relativeTo: string | undefined, ariaFormat: 'none' | 'text' | 'json' = 'text', updateWebMCP: boolean = false, atml?: { cwd: string, configPath?: string }): Promise<TabSnapshot> {
++  async captureSnapshot(root: playwright.Locator | undefined, depth: number | undefined, boxes: boolean | undefined, relativeTo: string | undefined, ariaFormat: 'none' | 'text' | 'json' = 'text', updateWebMCP: boolean = false, atml?: { cwd: string, configPath?: string, urls?: boolean }): Promise<TabSnapshot> {
      await this._initializedPromise;
      // Kick the WebMCP refresh off next to the aria snapshot so its latency hides behind the tree walk.
      const webmcpPromise = updateWebMCP ? this.updateWebMCPTools() : undefined;
-@@ -439,7 +449,9 @@ export class Tab extends EventEmitter<TabEventsInterface> {
+@@ -439,7 +452,10 @@ export class Tab extends EventEmitter<TabEventsInterface> {
      let modalStates: ModalState[] = [];
      if (ariaFormat !== 'none') {
        modalStates = await this._raceAgainstModalStates(async () => {
 -        if (ariaFormat === 'json') {
 +        if (atml) {
-+          tabSnapshot = { ariaSnapshot: await this.atml.capture(atml.cwd, root, depth, boxes, atml.configPath), modalStates: [], events: [] };
++          const capture = await this.atml.capture(atml.cwd, { root, depth, boxes, urls: atml.urls, configPath: atml.configPath });
++          tabSnapshot = { ariaSnapshot: capture.text, atml: capture, modalStates: [], events: [] };
 +        } else if (ariaFormat === 'json') {
            const ariaSnapshotJSON = root
              ? await root.ariaSnapshotJSON({ mode: 'ai', depth, boxes })
              : await this.page.ariaSnapshotJSON({ mode: 'ai', depth, boxes });
-@@ -536,6 +548,12 @@ export class Tab extends EventEmitter<TabEventsInterface> {
+@@ -536,6 +552,12 @@ export class Tab extends EventEmitter<TabEventsInterface> {
    async targetLocators(params: { element?: string, target: string }[]): Promise<{ locator: playwright.Locator, resolved: string, selector: string }[]> {
      await this._initializedPromise;
      return Promise.all(params.map(async param => {
@@ -814,6 +1139,23 @@ index da326c272..fa286aa31 100644
        if (!param.target.match(/^(f\d+)?e\d+$/)) {
          const selector = locatorOrSelectorAsSelector('javascript', param.target, this.context.config.testIdAttribute || 'data-testid');
          const handle = await this.page.$(selector);
+@@ -557,6 +579,16 @@ export class Tab extends EventEmitter<TabEventsInterface> {
+     }));
+   }
+ 
++  // Whether text typed now, or into the locator, must stay out of the logs.
++  // When the page cannot answer, assume that it must.
++  async isTypingPassword(locator?: playwright.Locator): Promise<boolean> {
++    if (this._javaScriptBlocked())
++      return true;
++    if (locator)
++      return await locator.evaluate(isPasswordField, undefined, this.actionTimeoutOptions).catch(() => true);
++    return await holdsPasswordFocus(this.page.mainFrame()).catch(() => true);
++  }
++
+   async waitForTimeout(time: number) {
+     if (this._javaScriptBlocked()) {
+       await new Promise(f => setTimeout(f, time));
 diff --git a/packages/playwright-core/src/tools/cli-client/output.ts b/packages/playwright-core/src/tools/cli-client/output.ts
 index afcac0e72..a28f7728d 100644
 --- a/packages/playwright-core/src/tools/cli-client/output.ts
@@ -869,10 +1211,10 @@ index afcac0e72..a28f7728d 100644
      lines.push(`  - attach (remote debugging): enable at ${inspectScheme}://inspect/#remote-debugging`);
 diff --git a/packages/playwright-core/src/tools/cli-client/presentation.ts b/packages/playwright-core/src/tools/cli-client/presentation.ts
 new file mode 100644
-index 000000000..6439db41d
+index 000000000..fbbbb32ff
 --- /dev/null
 +++ b/packages/playwright-core/src/tools/cli-client/presentation.ts
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,30 @@
 +/**
 + * Copyright (c) Microsoft Corporation.
 + *
@@ -894,13 +1236,17 @@ index 000000000..6439db41d
 +export function validatePresentationOptions(args: MinimistArgs, command: { fileOptions?: Record<string, 'input' | 'output'> }) {
 +  if (args.format && args.format !== 'atml' && args.format !== 'yaml')
 +    throw new Error('--format must be atml or yaml');
++  if (args.diff && args.inline)
++    throw new Error('--diff already prints the changes; it cannot be combined with --inline');
++  if (args.diff && args.format === 'yaml')
++    throw new Error('--diff requires the atml format');
 +  for (const [name, role] of Object.entries(command.fileOptions ?? {})) {
 +    if (args.inline && args[name] && role === 'output')
 +      throw new Error(`--inline cannot be combined with --${name}`);
 +  }
 +}
 diff --git a/packages/playwright-core/src/tools/cli-client/program.ts b/packages/playwright-core/src/tools/cli-client/program.ts
-index 327973107..52b490a6f 100644
+index 327973107..3405bbde7 100644
 --- a/packages/playwright-core/src/tools/cli-client/program.ts
 +++ b/packages/playwright-core/src/tools/cli-client/program.ts
 @@ -29,6 +29,8 @@ import { Session } from './session';
@@ -920,15 +1266,33 @@ index 327973107..52b490a6f 100644
    json?: boolean;
    raw?: boolean;
    session?: string;
-@@ -66,6 +69,7 @@ const globalOptions: (keyof (GlobalOptions & OpenOptions & AttachOptions))[] = [
+@@ -65,7 +68,9 @@ const globalOptions: (keyof (GlobalOptions & OpenOptions & AttachOptions))[] = [
+   'session',
  ];
  
- const booleanOptions: (keyof (GlobalOptions & OpenOptions & AttachOptions & { all?: boolean, g?: boolean }))[] = [
+-const booleanOptions: (keyof (GlobalOptions & OpenOptions & AttachOptions & { all?: boolean, g?: boolean }))[] = [
++const booleanOptions: (keyof (GlobalOptions & OpenOptions & AttachOptions & { all?: boolean, diff?: boolean, g?: boolean }))[] = [
++  'diff',
 +  'inline',
    'all',
    'g',
    'help',
-@@ -81,11 +85,7 @@ export async function program(options?: { embedderVersion?: string}) {
+@@ -74,6 +79,14 @@ const booleanOptions: (keyof (GlobalOptions & OpenOptions & AttachOptions & { al
+   'version',
+ ];
+ 
++const snapshotOptionsHelp = [
++  'Snapshot options:',
++  '  --format=atml|yaml  Snapshot format (default: atml)',
++  '  --inline            Print snapshot instead of writing a file',
++  '  --diff              Also print what changed since the previous snapshot',
++  '  --atml-config=path  ATML TOML configuration',
++].join('\n');
++
+ export async function program(options?: { embedderVersion?: string}) {
+   const clientInfo = createClientInfo();
+   const help = require(libPath('tools', 'cli-client', 'help.json'));
+@@ -81,11 +94,7 @@ export async function program(options?: { embedderVersion?: string}) {
    const argv = process.argv.slice(2);
    const boolean = [...help.booleanOptions, ...booleanOptions];
    const args: MinimistArgs = minimist(argv, { boolean, string: ['_'] });
@@ -941,12 +1305,12 @@ index 327973107..52b490a6f 100644
    // Normalize -g alias to --global
    if (args.g) {
      args.global = true;
-@@ -103,12 +103,12 @@ export async function program(options?: { embedderVersion?: string}) {
+@@ -103,12 +112,12 @@ export async function program(options?: { embedderVersion?: string}) {
    const command = commandName && help.commands[commandName];
    if (args.help || args.h || !commandName) {
      if (command) {
 -      output.help(command.help);
-+      output.help(command.help + '\nSnapshot options:\n  --format=atml|yaml  Snapshot format (default: atml)\n  --inline           Print snapshot instead of writing a file\n  --atml-config=path  ATML TOML configuration');
++      output.help(command.help + '\n' + snapshotOptionsHelp);
      } else {
 -      const lines = ['playwright-cli - run playwright mcp commands from terminal'];
 +      const lines = ['browser - automate browsers with ATML snapshots'];
@@ -954,17 +1318,17 @@ index 327973107..52b490a6f 100644
 -        lines.push(`Agent skill: ${path.relative(process.cwd(), libPath('tools', 'skills', 'playwright-cli', 'SKILL.md'))}`);
 -      lines.push(help.global);
 +        lines.push(`Agent skill: ${path.relative(process.cwd(), libPath('tools', 'skills', 'browser', 'SKILL.md'))}`);
-+      lines.push(help.global, 'Snapshot options:\n  --format=atml|yaml  Snapshot format (default: atml)\n  --inline           Print snapshot instead of writing a file\n  --atml-config=path  ATML TOML configuration');
++      lines.push(help.global, snapshotOptionsHelp);
        output.help(lines.join('\n\n'));
      }
      process.exit(0);
-@@ -117,8 +117,13 @@ export async function program(options?: { embedderVersion?: string}) {
+@@ -117,8 +126,13 @@ export async function program(options?: { embedderVersion?: string}) {
    if (!command)
      output.errorUnknownCommand(commandName, help.global);
  
 +  takeSessionArgument(args, command);
 +  validatePresentationOptions(args, command);
-+  const presentation = { format: args.format, inline: args.inline, 'atml-config': args['atml-config'] };
++  const presentation = { format: args.format, inline: args.inline, diff: args.diff, 'atml-config': args['atml-config'] };
    validateFlags(args, command, output);
    validateArgs(args, command, output);
 +  if (commandName === 'find')
@@ -972,7 +1336,7 @@ index 327973107..52b490a6f 100644
  
    const registry = await Registry.load();
    const sessionName = resolveSessionName(args.session as string);
-@@ -158,7 +163,7 @@ export async function program(options?: { embedderVersion?: string}) {
+@@ -158,7 +172,7 @@ export async function program(options?: { embedderVersion?: string}) {
        const { pid } = await startSession(sessionName, registry, clientInfo, args, 'open');
        const newEntry = await registry.loadEntry(clientInfo, sessionName);
        const params = args._.slice(1);
@@ -981,7 +1345,7 @@ index 327973107..52b490a6f 100644
        output.open(sessionName, pid, toolText);
        return;
      }
-@@ -179,11 +184,11 @@ export async function program(options?: { embedderVersion?: string}) {
+@@ -179,11 +193,11 @@ export async function program(options?: { embedderVersion?: string}) {
        const targetName = attachTarget ?? cdpChannel ?? extensionChannel ?? args.endpoint as string ?? args.cdp as string;
        if (!targetName)
          output.errorAttachNoTarget();
@@ -995,7 +1359,7 @@ index 327973107..52b490a6f 100644
        output.attach(attachSessionName, pid, targetName, toolText);
        return;
      }
-@@ -218,7 +223,7 @@ export async function program(options?: { embedderVersion?: string}) {
+@@ -218,7 +232,7 @@ export async function program(options?: { embedderVersion?: string}) {
          `--workspaceDir=${clientInfo.workspaceDir ?? ''}`,
        ];
        // Only pass --sessionName when the user explicitly requested a session
@@ -1004,16 +1368,16 @@ index 327973107..52b490a6f 100644
        // opens the dashboard generically, with no specific session to reveal,
        // so the daemon should ack as soon as it's ready rather than waiting for
        // a reveal that was never asked for.
-@@ -449,7 +454,7 @@ async function collectList(registry: Registry, clientInfo: ClientInfo, all: bool
+@@ -449,7 +463,7 @@ async function collectList(registry: Registry, clientInfo: ClientInfo, all: bool
  function validateFlags(args: MinimistArgs, command: { flags: Record<string, 'boolean' | 'string'>, help: string }, output: Output) {
    const unknownFlags: string[] = [];
    for (const key of Object.keys(args)) {
 -    if (key === '_')
-+    if (key === '_' || ['format', 'inline', 'atml-config'].includes(key))
++    if (key === '_' || ['format', 'inline', 'diff', 'atml-config'].includes(key))
        continue;
      if ((globalOptions as readonly string[]).includes(key))
        continue;
-@@ -475,3 +480,22 @@ export function calculateSha1(buffer: Buffer | string): string {
+@@ -475,3 +489,22 @@ export function calculateSha1(buffer: Buffer | string): string {
    hash.update(buffer);
    return hash.digest('hex');
  }
@@ -1103,7 +1467,7 @@ index e3b8336e9..e45cdfca4 100644
    options?: Options;
    toolName: string | ((args: zodType.infer<Args> & zodType.infer<Options>) => string);
 diff --git a/packages/playwright-core/src/tools/cli-daemon/commands.ts b/packages/playwright-core/src/tools/cli-daemon/commands.ts
-index 530c0c180..e218e014d 100644
+index 530c0c180..fbe0474e1 100644
 --- a/packages/playwright-core/src/tools/cli-daemon/commands.ts
 +++ b/packages/playwright-core/src/tools/cli-daemon/commands.ts
 @@ -16,6 +16,7 @@
@@ -1151,7 +1515,7 @@ index 530c0c180..e218e014d 100644
  const click = declareCommand({
    name: 'click',
    description: 'Perform click on a web page',
-@@ -375,13 +386,14 @@ const uncheck = declareCommand({
+@@ -375,33 +386,40 @@ const uncheck = declareCommand({
  
  const snapshot = declareCommand({
    name: 'snapshot',
@@ -1166,8 +1530,12 @@ index 530c0c180..e218e014d 100644
 +    filename: z.string().optional().describe('Save the snapshot to the specified file.'),
      depth: numberArg.optional().describe('Limit snapshot depth, unlimited by default.'),
      boxes: z.boolean().optional().describe('Include each element\'s bounding box as [box=x,y,width,height] in the snapshot. Coordinates are viewport-relative, in CSS pixels (Element.getBoundingClientRect).'),
++    urls: z.boolean().optional().describe('Show the URL of each link.'),
    }),
-@@ -391,17 +403,21 @@ const snapshot = declareCommand({
+   toolName: 'browser_snapshot',
+-  toolParams: ({ filename, target, depth, boxes }) => ({ filename, target, depth, boxes }),
++  toolParams: ({ filename, target, depth, boxes, urls }) => ({ filename, target, depth, boxes, urls }),
+ });
  
  const find = declareCommand({
    name: 'find',
@@ -1181,17 +1549,18 @@ index 530c0c180..e218e014d 100644
 -    regex: z.string().optional().describe('Regular expression to search for in the page snapshot. Provide either a text argument or --regex, not both.'),
 +    regex: z.string({ error: regexValueError }).optional().describe('Pattern value (not a boolean flag): browser find <session> --regex "Sign (in|up)". Case-sensitive by default; use "/sign (in|up)/i" for case-insensitive matching. Provide either a text argument or --regex with its pattern, not both.'),
      filename: z.string().optional().describe('Save results to a file instead of returning them in the response.'),
++    urls: z.boolean().optional().describe('Show the URL of each link.'),
    }),
    toolName: 'browser_find',
 -  toolParams: ({ text, regex, filename }) => ({ text, regex, filename }),
-+  toolParams: ({ text, regex, filename }) => {
++  toolParams: ({ text, regex, filename, urls }) => {
 +    validateFindQuery(text, regex);
-+    return { text, regex, filename };
++    return { text, regex, filename, urls };
 +  },
  });
  
  const generateLocator = declareCommand({
-@@ -432,6 +448,7 @@ const highlight = declareCommand({
+@@ -432,6 +450,7 @@ const highlight = declareCommand({
  
  const evaluate = declareCommand({
    name: 'eval',
@@ -1199,7 +1568,7 @@ index 530c0c180..e218e014d 100644
    description: 'Evaluate JavaScript expression on page or element',
    category: 'core',
    args: z.object({
-@@ -579,13 +596,14 @@ const clearMedia = declareCommand({
+@@ -579,13 +598,14 @@ const clearMedia = declareCommand({
  
  const runCode = declareCommand({
    name: 'run-code',
@@ -1216,7 +1585,7 @@ index 530c0c180..e218e014d 100644
    }),
    toolName: 'browser_run_code_unsafe',
    toolParams: ({ code, filename }) => ({ code, filename }),
-@@ -902,6 +920,7 @@ const networkStateSet = declareCommand({
+@@ -902,6 +922,7 @@ const networkStateSet = declareCommand({
  
  const screenshot = declareCommand({
    name: 'screenshot',
@@ -1224,7 +1593,7 @@ index 530c0c180..e218e014d 100644
    description: 'screenshot of the current page or element',
    category: 'export',
    args: z.object({
-@@ -919,6 +938,7 @@ const screenshot = declareCommand({
+@@ -919,6 +940,7 @@ const screenshot = declareCommand({
  
  const pdfSave = declareCommand({
    name: 'pdf',
@@ -1232,7 +1601,7 @@ index 530c0c180..e218e014d 100644
    description: 'Save page as PDF',
    category: 'export',
    args: z.object({}),
-@@ -963,6 +983,7 @@ const filenameOption = z.string().optional().describe('Filename to save the resu
+@@ -963,6 +985,7 @@ const filenameOption = z.string().optional().describe('Filename to save the resu
  
  const networkRequest = declareCommand({
    name: 'request',
@@ -1240,7 +1609,7 @@ index 530c0c180..e218e014d 100644
    description: 'Show full details (headers, body, response) of a single network request by its number from the `requests` command.',
    category: 'network',
    args: z.object({
-@@ -977,6 +998,7 @@ const networkRequest = declareCommand({
+@@ -977,6 +1000,7 @@ const networkRequest = declareCommand({
  
  const networkRequestHeaders = declareCommand({
    name: 'request-headers',
@@ -1248,7 +1617,7 @@ index 530c0c180..e218e014d 100644
    description: 'Print only the request headers for a single network request by its number from the `requests` command.',
    category: 'network',
    raw: true,
-@@ -992,6 +1014,7 @@ const networkRequestHeaders = declareCommand({
+@@ -992,6 +1016,7 @@ const networkRequestHeaders = declareCommand({
  
  const networkRequestBody = declareCommand({
    name: 'request-body',
@@ -1256,7 +1625,7 @@ index 530c0c180..e218e014d 100644
    description: 'Print only the request body for a single network request by its number from the `requests` command.',
    category: 'network',
    raw: true,
-@@ -1007,6 +1030,7 @@ const networkRequestBody = declareCommand({
+@@ -1007,6 +1032,7 @@ const networkRequestBody = declareCommand({
  
  const networkResponseHeaders = declareCommand({
    name: 'response-headers',
@@ -1264,7 +1633,7 @@ index 530c0c180..e218e014d 100644
    description: 'Print only the response headers for a single network request by its number from the `requests` command.',
    category: 'network',
    raw: true,
-@@ -1022,6 +1046,7 @@ const networkResponseHeaders = declareCommand({
+@@ -1022,6 +1048,7 @@ const networkResponseHeaders = declareCommand({
  
  const networkResponseBody = declareCommand({
    name: 'response-body',
@@ -1272,7 +1641,7 @@ index 530c0c180..e218e014d 100644
    description: 'Print the response body for a single network request by its number from the `requests` command. Textual bodies are inlined; binary bodies are saved to a file and the path is printed.',
    category: 'network',
    raw: true,
-@@ -1071,6 +1096,7 @@ const tracingStop = declareCommand({
+@@ -1071,6 +1098,7 @@ const tracingStop = declareCommand({
  
  const videoStart = declareCommand({
    name: 'video-start',
@@ -1280,7 +1649,7 @@ index 530c0c180..e218e014d 100644
    description: 'Start video recording',
    category: 'devtools',
    args: z.object({
-@@ -1141,6 +1167,7 @@ const videoHideActions = declareCommand({
+@@ -1141,6 +1169,7 @@ const videoHideActions = declareCommand({
  
  const dashboardShow = declareCommand({
    name: 'show',
@@ -1288,7 +1657,7 @@ index 530c0c180..e218e014d 100644
    description: 'Show Playwright Dashboard',
    category: 'devtools',
    raw: true,
-@@ -1188,6 +1215,7 @@ const pauseAt = declareCommand({
+@@ -1188,6 +1217,7 @@ const pauseAt = declareCommand({
  
  const sessionList = declareCommand({
    name: 'list',
@@ -1296,7 +1665,7 @@ index 530c0c180..e218e014d 100644
    description: 'List browser sessions',
    category: 'browsers',
    args: z.object({}),
-@@ -1200,6 +1228,7 @@ const sessionList = declareCommand({
+@@ -1200,6 +1230,7 @@ const sessionList = declareCommand({
  
  const sessionCloseAll = declareCommand({
    name: 'close-all',
@@ -1304,7 +1673,7 @@ index 530c0c180..e218e014d 100644
    description: 'Close all browser sessions',
    category: 'browsers',
    toolName: '',
-@@ -1208,6 +1237,7 @@ const sessionCloseAll = declareCommand({
+@@ -1208,6 +1239,7 @@ const sessionCloseAll = declareCommand({
  
  const killAll = declareCommand({
    name: 'kill-all',
@@ -1312,7 +1681,7 @@ index 530c0c180..e218e014d 100644
    description: 'Forcefully kill all browser sessions (for stale/zombie processes)',
    category: 'browsers',
    toolName: '',
-@@ -1233,6 +1263,7 @@ const configPrint = declareCommand({
+@@ -1233,6 +1265,7 @@ const configPrint = declareCommand({
  
  const install = declareCommand({
    name: 'install',
@@ -1320,7 +1689,7 @@ index 530c0c180..e218e014d 100644
    description: 'Initialize workspace',
    category: 'install',
    args: z.object({}),
-@@ -1246,6 +1277,7 @@ const install = declareCommand({
+@@ -1246,6 +1279,7 @@ const install = declareCommand({
  
  const installBrowser = declareCommand({
    name: 'install-browser',
@@ -1328,7 +1697,7 @@ index 530c0c180..e218e014d 100644
    description: 'Install browser',
    category: 'install',
    args: z.object({
-@@ -1320,6 +1352,7 @@ const commandsArray: AnyCommandSchema[] = [
+@@ -1320,6 +1354,7 @@ const commandsArray: AnyCommandSchema[] = [
    detach,
    goto,
    type,
@@ -1337,7 +1706,7 @@ index 530c0c180..e218e014d 100644
    doubleClick,
    fill,
 diff --git a/packages/playwright-core/src/tools/cli-daemon/daemon.ts b/packages/playwright-core/src/tools/cli-daemon/daemon.ts
-index b71dcc477..148aec6ec 100644
+index b71dcc477..d51857af0 100644
 --- a/packages/playwright-core/src/tools/cli-daemon/daemon.ts
 +++ b/packages/playwright-core/src/tools/cli-daemon/daemon.ts
 @@ -26,6 +26,7 @@ import { BrowserBackend } from '../backend/browserBackend';
@@ -1348,7 +1717,7 @@ index b71dcc477..148aec6ec 100644
  
  import { SocketConnection } from '../utils/socketConnection';
  import type * as playwright from '../../..';
-@@ -116,8 +117,16 @@ export async function startCliDaemonServer(
+@@ -116,8 +117,18 @@ export async function startCliDaemonServer(
            else
              await sendAck();
          } else if (method === 'run') {
@@ -1358,16 +1727,18 @@ index b71dcc477..148aec6ec 100644
 +          validatePresentationOptions(commandArgs, commands[commandArgs._[0]] ?? {});
 +          const format = commandArgs.format || 'atml';
 +          const inline = !!commandArgs.inline;
++          const diff = commandArgs.diff;
 +          const atmlConfig = commandArgs['atml-config'];
 +          delete commandArgs.format;
 +          delete commandArgs.inline;
++          delete commandArgs.diff;
 +          delete commandArgs['atml-config'];
 +          const { toolName, toolParams } = parseCliCommand(commandArgs);
-+          toolParams._meta = { cwd: params.cwd, raw: params.raw || params.json, json: !!params.json, format, inline, atmlConfig, chainSnapshot: params.chainSnapshot };
++          toolParams._meta = { cwd: params.cwd, raw: params.raw || params.json, json: !!params.json, format, inline, diff, atmlConfig, chainSnapshot: params.chainSnapshot };
            const response = await backend.callTool(toolName, toolParams, abortController.signal);
            await connection.send({ id, result: formatResult(response) });
          } else {
-@@ -176,7 +185,7 @@ function parseCliCommand(args: Record<string, string> & { _: string[] }): { tool
+@@ -176,7 +187,7 @@ function parseCliCommand(args: Record<string, string> & { _: string[] }): { tool
  }
  
  function daemonSocketPath(clientInfo: ClientInfo, sessionName: string): string {
@@ -1653,19 +2024,20 @@ index 4bcea607c..df7f8885e 100644
  export type SkillName = typeof allSkills[number];
  export type SkillTarget = 'claude' | 'agents';
 diff --git a/utils/build/build.js b/utils/build/build.js
-index 68de8fbcf..834b61ffb 100644
+index 68de8fbcf..f96231c4b 100644
 --- a/utils/build/build.js
 +++ b/utils/build/build.js
-@@ -655,6 +655,8 @@ steps.push(new EsbuildStep({
+@@ -655,6 +655,9 @@ steps.push(new EsbuildStep({
  
      // CLI client tools, should be a separate bundle.
      filePath('packages/playwright-core/src/tools/cli-client/*.ts'),
-+    // The CLI client also imports this shared, standalone query validator.
++    // The CLI client also imports these shared, standalone ATML modules.
 +    filePath('packages/playwright-core/src/tools/backend/atml/findQuery.ts'),
++    filePath('packages/playwright-core/src/tools/backend/atml/config.ts'),
      filePath('packages/playwright-core/src/package.ts'),
      filePath('packages/playwright-core/src/tools/utils/socketConnection.ts'),
      filePath('packages/playwright-core/src/tools/utils/extension.ts'),
-@@ -692,6 +694,7 @@ steps.push(new EsbuildStep({
+@@ -692,6 +695,7 @@ steps.push(new EsbuildStep({
    external: [
      '../../api.json',
      './help.json',

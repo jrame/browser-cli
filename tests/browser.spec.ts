@@ -186,8 +186,8 @@ test('writes ATML by default, supports inline, YAML, JSON and explicit filenames
   expect(contents).toMatch(/^url: http:\/\/127\.0\.0\.1:\d+\/fixture\/\d+\ntitle: \n\n/);
   expect(contents).toContain(':email input');
   expect(contents).toMatch(/^:email input/m);
-  const submit = contents.match(/(:\d+) button data-testid=submit\n  : Connexion/)![1];
-  expect(contents).toMatch(/:\d+ button\n  : Continuer/);
+  const submit = contents.match(/(:\d+) button data-testid=submit : Connexion/)![1];
+  expect(contents).toMatch(/:\d+ button : Continuer/);
   expect(opened).not.toContain(`${submit} button`);
   expect(await cli.run('snapshot', 'default', '--inline')).toContain(`${submit} button data-testid=submit`);
   expect(await cli.run('snapshot', 'default', '--format=yaml')).toContain('[ref=');
@@ -234,7 +234,7 @@ test('type captures the entered value without requiring submit', async ({ cli })
 });
 
 test('ID, numeric and native targets work across input, capture and scoped snapshots', async ({ cli }) => {
-  await cli.open('<input id="email"><button data-testid="submit" onclick="this.textContent=\'Envoyé\'">Connexion</button><button onclick="this.textContent=\'OK\'">Continuer</button><section id="zone"><span>Texte</span><button id="inside">Dedans</button></section>');
+  await cli.open('<input id="email"><button data-testid="submit" onclick="this.textContent=\'Envoyé\'">Connexion</button><button onclick="this.textContent=\'OK\'">Continuer</button><section id="zone" role="region"><span>Texte</span><button id="inside">Dedans</button></section>');
   await cli.run('fill', 'default', ':email', 'user@example.com');
   const initial = await cli.run('snapshot', 'default', '--inline');
   expect(initial).toContain('value=user@example.com');
@@ -243,13 +243,11 @@ test('ID, numeric and native targets work across input, capture and scoped snaps
   await cli.run('click', 'default', submit);
   let snapshot = await cli.run('snapshot', 'default', '--inline');
   expect(snapshot).toContain('Envoyé');
-  const number = snapshot.match(/(:\d+) button\n  : Continuer/)![1];
+  const number = snapshot.match(/(:\d+) button : Continuer/)![1];
   await cli.run('click', 'default', number);
-  expect(await cli.run('snapshot', 'default', '--inline')).toContain('\n  : OK');
+  expect(await cli.run('snapshot', 'default', '--inline')).toContain(' : OK');
   const section = JSON.parse(await cli.run('snapshot', 'default', '#zone', '--inline', '--depth=1', '--json')).snapshot;
-  expect(section).toContain('id=zone');
-  expect(section).not.toContain('section');
-  expect(section).not.toContain(':inside button');
+  expect(section).toBe('role=region');
   expect(await cli.run('snapshot', 'default', '#zone', '--inline')).toContain(':inside button');
   expect(await cli.run('eval', 'default', 'el => el.value', '#email')).toContain('user@example.com');
   expect(await cli.run('screenshot', 'default', '#email', '--filename=input.png')).toContain('input.png');
@@ -278,8 +276,8 @@ test('bare numeric targets suggest colon references without performing the actio
 test('colon refs work unquoted in a shell and stay distinct from text and old refs', async ({ cli }) => {
   const html = '<div id="static">:123 button</div><button id="named" onclick="this.textContent=\'Named clicked\'">Named</button><button onclick="this.textContent=\'Numeric clicked\'">Numeric</button>';
   const opened = await cli.run('open', 'colon', cli.url(html), '--inline');
-  expect(opened).toContain('id=static\n  : :123 button\n:named button');
-  const numeric = opened.match(/^(:\d+) button\n  : Numeric/m)![1];
+  expect(opened).toContain('\n: :123 button\n:named button');
+  const numeric = opened.match(/^(:\d+) button : Numeric/m)![1];
   const windows = process.platform === 'win32';
   const quote = (value: string) => windows ? `'${value.replace(/'/g, "''")}'` : `'${value.replace(/'/g, "'\\''")}'`;
   for (const ref of [':named', numeric]) {
@@ -311,22 +309,22 @@ test('only interactive nodes show refs, including native, semantic, editable and
       });
     </script>`);
   const snapshot = JSON.parse(await cli.run('snapshot', 'default', '--inline', '--json')).snapshot;
-  expect(snapshot).toContain('header\n  : Header\nid=static\n  : Static\nimg alt=Cover');
-  expect(snapshot).not.toMatch(/:(static|\d+).*\n  : Static/);
-  expect(snapshot).toContain(':link a\n  : Link');
-  expect(snapshot).toContain('a id=placeholder\n  : Placeholder');
+  expect(snapshot).toContain('header : Header\n: Static\nimg alt=Cover');
+  expect(snapshot).not.toMatch(/:(static|\d+).* : Static/);
+  expect(snapshot).toContain(':link a : Link');
+  expect(snapshot).toContain('\na : Placeholder');
   expect(snapshot).not.toContain(':placeholder');
-  expect(snapshot).toContain(':native button\n  : Native');
+  expect(snapshot).toContain(':native button : Native');
   expect(snapshot).toContain(':field input');
   expect(snapshot).toContain(':expand summary');
   expect(snapshot).toContain(':role');
   expect(snapshot).toContain(':edit');
-  expect(snapshot).toMatch(/:\d+\n  : Focusable/);
+  expect(snapshot).toMatch(/:\d+ : Focusable/);
   expect(snapshot).toContain(':inline-event on:keydown');
   expect(snapshot).toContain(':tracked on:click');
   await cli.run('click', 'default', ':role');
   expect(await cli.run('snapshot', 'default', ':role', '--inline')).toContain('Delegated clicked');
-  expect(await cli.run('snapshot', 'default', '#static', '--inline')).toContain('id=static\n  : Static');
+  expect(await cli.run('snapshot', 'default', '#static', '--inline')).toContain('\n: Static');
 });
 
 test('numeric HTML IDs cannot take over numeric DOM references', async ({ cli }) => {
@@ -335,7 +333,7 @@ test('numeric HTML IDs cannot take over numeric DOM references', async ({ cli })
   const original = initial.match(/^(:\d+) button/m)![1];
   await cli.run('eval', 'default', `() => { const button=document.createElement('button'); button.id='${original.slice(1)}'; button.textContent='Numeric ID'; button.onclick=()=>button.textContent='Numeric clicked'; document.body.append(button); }`);
   const snapshot = JSON.parse(await cli.run('snapshot', 'default', '--inline', '--json')).snapshot;
-  const numeric = snapshot.match(/^(:\d+) button id=\d+\n  : Numeric ID/m)![1];
+  const numeric = snapshot.match(/^(:\d+) button : Numeric ID/m)![1];
   expect(numeric).not.toBe(original);
   await cli.run('click', 'default', numeric);
   expect(await cli.run('snapshot', 'default', original, '--inline')).toContain('Original');
@@ -344,12 +342,12 @@ test('numeric HTML IDs cannot take over numeric DOM references', async ({ cli })
 
 test('duplicate IDs, reserved numeric test IDs and unusual IDs fall back safely', async ({ cli }) => {
   const snapshot = await cli.open('<button id="same" data-testid="first">A</button><button id="same" data-testid="second">B</button><button data-testid="13">Numeric</button><button data-testid="dup">D1</button><button data-testid="dup">D2</button><button id="a b">Space</button><button id="quote&quot;id">Quote</button>', ['--inline']);
-  expect(snapshot).toMatch(/:\d+ button data-testid=first id=same\n  : A/);
-  expect(snapshot).toMatch(/:\d+ button data-testid=second id=same\n  : B/);
-  expect(snapshot).toMatch(/:\d+ button data-testid=13\n  : Numeric/);
-  expect(snapshot).toMatch(/:\d+ button data-testid=dup\n  : D1/);
-  expect(snapshot).toMatch(/:\d+ button id="a b"\n  : Space/);
-  expect(snapshot).toMatch(/:\d+ button id=quote"id\n  : Quote/);
+  expect(snapshot).toMatch(/:\d+ button data-testid=first : A/);
+  expect(snapshot).toMatch(/:\d+ button data-testid=second : B/);
+  expect(snapshot).toMatch(/:\d+ button data-testid=13 : Numeric/);
+  expect(snapshot).toMatch(/:\d+ button data-testid=dup : D1/);
+  expect(snapshot).toMatch(/:\d+ button : Space/);
+  expect(snapshot).toMatch(/:\d+ button : Quote/);
   expect((await cli.result('click', 'default', '#same')).output).toContain('Ambiguous');
   expect((await cli.result('click', 'default', ':same')).output).toContain('Ambiguous');
   expect((await cli.result('click', 'default', ':dup')).output).toContain('Unknown ATML ref');
@@ -358,8 +356,8 @@ test('duplicate IDs, reserved numeric test IDs and unusual IDs fall back safely'
 test('test IDs never become refs, including duplicate and changing values in scoped snapshots', async ({ cli }) => {
   await cli.open('<section id="zone"><button data-testid="shared" onclick="this.textContent=\'First clicked\'">First</button></section><button data-testid="shared" onclick="this.textContent=\'Second clicked\'">Second</button>');
   const initial = JSON.parse(await cli.run('snapshot', 'default', '--inline', '--json')).snapshot;
-  const first = initial.match(/(:\d+) button data-testid=shared\n    : First/)![1];
-  const second = initial.match(/(:\d+) button data-testid=shared\n  : Second/)![1];
+  const first = initial.match(/(:\d+) button data-testid=shared : First/)![1];
+  const second = initial.match(/(:\d+) button data-testid=shared : Second/)![1];
   expect(first).not.toBe(second);
   expect(initial).not.toContain(':shared');
   const scoped = JSON.parse(await cli.run('snapshot', 'default', '#zone', '--inline', '--json')).snapshot;
@@ -370,23 +368,23 @@ test('test IDs never become refs, including duplicate and changing values in sco
   await cli.run('click', 'default', second);
   await cli.run('eval', 'default', 'document.querySelector("#zone button").setAttribute("data-testid", "renamed")');
   const current = JSON.parse(await cli.run('snapshot', 'default', '--inline', '--json')).snapshot;
-  expect(current).toContain(`${first} button data-testid=renamed\n    : First clicked`);
-  expect(current).toContain(`${second} button data-testid=shared\n  : Second clicked`);
+  expect(current).toContain(`${first} button data-testid=renamed : First clicked`);
+  expect(current).toContain(`${second} button data-testid=shared : Second clicked`);
   expect((await cli.result('click', 'default', ':renamed')).output).toContain('Unknown ATML ref');
 });
 
 test('numeric refs preserve DOM identity and never rebind after replacement or navigation', async ({ cli }) => {
   const first = await cli.open('<button>Original</button>', ['--inline']);
-  const old = first.match(/(:\d+) button\n  : Original/)![1];
-  expect(await cli.run('snapshot', 'default', '--inline')).toContain(`${old} button\n  : Original`);
+  const old = first.match(/(:\d+) button : Original/)![1];
+  expect(await cli.run('snapshot', 'default', '--inline')).toContain(`${old} button : Original`);
   await cli.run('eval', 'default', 'document.querySelector("button").outerHTML = "<button>Replacement</button>"');
   expect((await cli.result('click', 'default', old)).exitCode).toBe(1);
   const replaced = await cli.run('snapshot', 'default', '--inline');
-  expect(replaced).not.toContain(`${old} button\n`);
-  const replacement = replaced.match(/(:\d+) button\n  : Replacement/)![1];
+  expect(replaced).not.toContain(`${old} button`);
+  const replacement = replaced.match(/(:\d+) button : Replacement/)![1];
   await cli.run('goto', 'default', cli.url('<button>New page</button>'));
   expect((await cli.result('click', 'default', replacement)).output).toContain('stale');
-  expect(await cli.run('snapshot', 'default', '--inline')).not.toContain(`${replacement} button\n`);
+  expect(await cli.run('snapshot', 'default', '--inline')).not.toContain(`${replacement} button`);
 });
 
 test('URL rules filter only the output and keep configured attributes, classes and tags', async ({ cli }) => {
@@ -430,13 +428,13 @@ test('cross-origin frames and open shadow roots share uniqueness checks and acti
     cli.configure(`[atml.rules.frame]\nurl = "http://127.0.0.1:${port}/**"\nremove_selectors = [".menu"]\nkeep_attrs = ["data-frame"]\n`, [`http://127.0.0.1:${port}/**`, `http://127.0.0.1:${parentPort}/**`]);
     await cli.run('open', 'default', `http://127.0.0.1:${parentPort}/`);
     const snapshot = await cli.run('snapshot', 'default', '--inline');
-    const frame = snapshot.match(/(:\d+) button data-frame=inside data-testid=duplicate-test id=duplicate\n    : Frame/)![1];
+    const frame = snapshot.match(/(:\d+) button data-frame=inside data-testid=duplicate-test : Frame/)![1];
     expect(snapshot).toContain(':shadow button');
     expect(snapshot).not.toContain(':duplicate');
     expect(snapshot).not.toContain('Frame menu');
     expect(snapshot).toContain('Parent menu');
     const scoped = await cli.run('snapshot', 'default', frame, '--inline');
-    expect(scoped).toContain('\n  : Frame');
+    expect(scoped).toContain(' : Frame');
     expect(scoped).not.toContain('Parent menu');
     await cli.run('click', 'default', frame);
     expect(await cli.run('snapshot', 'default', '--inline')).toContain('Frame clicked');
@@ -457,8 +455,8 @@ test('live form state, custom DOM targets, whitespace and hidden content are ren
   expect(snapshot).not.toContain('secret');
   expect(snapshot).toContain(':password input type=password value=****');
   expect(snapshot).toContain('Hello & world');
-  expect(snapshot).toContain('id=custom\n  : Custom target');
-  expect(snapshot).toMatch(/:\d+ button disabled\n  : Disabled/);
+  expect(snapshot).toContain('\n: Custom target');
+  expect(snapshot).toMatch(/:\d+ button disabled : Disabled/);
   await cli.run('check', 'default', '#check');
   await cli.run('eval', 'default', 'document.querySelector("#input").value="current"');
   expect(await cli.run('snapshot', 'default', '--inline')).toContain('value=current');
@@ -484,12 +482,12 @@ test('types are shown only when they change behaviour', async ({ cli }) => {
   expect(snapshot).toContain(':plain input\n');
   expect(snapshot).toContain(':odd input\n');
   expect(snapshot).toContain(':mail input type=email\n');
-  expect(snapshot).toContain(':go button type=submit\n');
-  expect(snapshot).toContain(':clear button\n');
-  expect(snapshot).toContain(':undo button type=reset\n');
-  expect(snapshot).toContain(':menu button\n');
-  expect(snapshot).toContain(':loose button\n');
-  expect(snapshot).toContain(':remote button type=submit\n');
+  expect(snapshot).toContain(':go button type=submit : Go\n');
+  expect(snapshot).toContain(':clear button : Clear\n');
+  expect(snapshot).toContain(':undo button type=reset : Undo\n');
+  expect(snapshot).toContain(':menu button : Menu\n');
+  expect(snapshot).toContain(':loose button : Loose\n');
+  expect(snapshot).toContain(':remote button type=submit : Remote');
 });
 
 test('find searches ATML text and attributes, supports regex and file output', async ({ cli }) => {
@@ -506,10 +504,10 @@ test('find searches ATML text and attributes, supports regex and file output', a
 test('inline fragments merge under kept and flattened parents', async ({ cli }) => {
   await cli.open('<button id="word"><span>Bon</span><span>jour</span></button><div id="nested">Pré<span>fixe <strong>im<em>bri</em>qué</strong></span> !</div><div><span>Hello</span><span> \n\t </span><span>World</span></div><div><span>Click </span><button id="here"><span>he</span><span>re</span></button><span> please</span></div>');
   const snapshot = await cli.run('snapshot', 'default', '--inline', '--raw');
-  expect(snapshot).toContain(':word button\n  : Bonjour');
-  expect(snapshot).toContain('id=nested\n  : Préfixe imbriqué !');
+  expect(snapshot).toContain(':word button : Bonjour');
+  expect(snapshot).toContain('\n: Préfixe imbriqué !');
   expect(snapshot).toContain('HelloWorld');
-  expect(snapshot).toContain(': Click \n:here button\n  : here\n: please');
+  expect(snapshot).toContain('div\n  : Click \n  :here button : here\n  : please');
   expect(await cli.run('snapshot', 'default', '#word', '--inline', '--depth=1')).toContain(':word button');
 });
 
@@ -518,9 +516,9 @@ test('non-interactive counters merge text without a ref and remain targetable by
   const initial = JSON.parse(await cli.run('snapshot', 'default', '--inline', '--json')).snapshot;
   expect(initial).not.toMatch(/:\d+/);
   const counter = '[data-testid="todo-count"]';
-  expect(JSON.parse(await cli.run('snapshot', 'default', counter, '--inline', '--json')).snapshot).toBe('data-testid=todo-count\n  : 1 item left');
+  expect(JSON.parse(await cli.run('snapshot', 'default', counter, '--inline', '--json')).snapshot).toBe('data-testid=todo-count : 1 item left');
   await cli.run('eval', 'default', `document.querySelector('[data-testid="todo-count"]').innerHTML = '<strong>2</strong> item<!-- -->s<!-- --> left'`);
-  expect(JSON.parse(await cli.run('snapshot', 'default', counter, '--inline', '--json')).snapshot).toBe('data-testid=todo-count\n  : 2 items left');
+  expect(JSON.parse(await cli.run('snapshot', 'default', counter, '--inline', '--json')).snapshot).toBe('data-testid=todo-count : 2 items left');
 });
 
 test('field history HTML renders headers and separate body lines inside a table cell', async ({ cli }) => {
@@ -546,29 +544,28 @@ test('field history HTML renders headers and separate body lines inside a table 
 test('keeps header and footer by default while flattening plain list items', async ({ cli }) => {
   await cli.open('<header id="top">Accueil</header><main><ul><li>Premier</li><li id="second">Deuxième<button id="action">Go</button><ul><li>Enfant</li></ul></li></ul></main><footer>Fin</footer>');
   const snapshot = JSON.parse(await cli.run('snapshot', 'default', '--inline', '--json')).snapshot;
-  expect(snapshot).toMatch(/^header id=top\n  : Accueil\n: Premier\nid=second\n  : Deuxième\n  :action button\n    : Go\n  : Enfant\nfooter\n  : Fin$/);
+  expect(snapshot).toMatch(/^header : Accueil\nul\n  : Premier\n  li\n    : Deuxième\n    :action button : Go\n    : Enfant\nfooter : Fin$/);
   const shallow = JSON.parse(await cli.run('snapshot', 'default', '#second', '--depth=1', '--inline', '--json')).snapshot;
-  expect(shallow).toBe('id=second');
+  expect(shallow).toBe(': Deuxième\n:action button\n: Enfant');
 });
 
-test('text boundaries follow the historical inline tag list regardless of CSS display', async ({ cli }) => {
+test('text boundaries follow inline tags unless CSS displays them as blocks', async ({ cli }) => {
   await cli.open('<div id="lines">Avant<div><span>Li</span><span>gne 1</span></div><div>Ligne 2</div>Après</div><div id="break">Une<br>Deux</div><div id="inline"><span style="display:inline-block">Bon</span><span style="display:inline-flex">jour</span><div style="display:inline"> !</div></div><span id="css-block"><span style="display:block">A</span><span style="display:block">B</span></span>');
   const snapshot = await cli.run('snapshot', 'default', '--inline', '--raw');
-  expect(snapshot).toContain('id=lines\n  : Avant\n  : Ligne 1\n  : Ligne 2\n  : Après');
-  expect(snapshot).toContain('id=break\n  : Une\n  : Deux');
-  expect(snapshot).toContain('id=inline\n  : Bonjour\n  : !');
-  expect(snapshot).toContain('id=css-block\n  : AB');
-  const shallow = await cli.run('snapshot', 'default', '#lines', '--inline', '--depth=1', '--raw');
-  expect(shallow.split('\n')).toContain('id=lines');
-  expect(shallow).not.toContain('Ligne 1');
+  expect(snapshot).toContain('div\n  : Avant\n  : Ligne 1\n  : Ligne 2\n  : Après');
+  expect(snapshot).toContain('div\n  : Une\n  : Deux');
+  expect(snapshot).toContain('div\n  : Bonjour\n  : !');
+  expect(snapshot).toContain('span\n  : A\n  : B');
+  const shallow = JSON.parse(await cli.run('snapshot', 'default', '--inline', '--depth=1', '--json')).snapshot;
+  expect(shallow).toBe('div\ndiv\ndiv\nspan');
 });
 
 // Port the Python Monaco regressions through real DOM extraction on both engines.
 test('Monaco spans preserve code, non-breaking spaces and separate block lines', async ({ cli }) => {
   await cli.open('<div><div class="view-line"><span><span class="mtk18">import</span><span class="mtk1">&nbsp;</span><span class="mtk1 squiggly-inline-unnecessary">sys</span></span></div><div class="view-line"><span><span class="mtk18">import</span><span class="mtk1">&nbsp;&nbsp;</span><span class="mtk1">math</span></span></div></div><button id="special"><span>&nbsp;&nbsp;Été &amp; </span><strong>&lt;code&gt;</strong><span> &quot;你好&quot; \\ fin&nbsp;&nbsp;</span></button>');
   const snapshot = await cli.run('snapshot', 'default', '--inline', '--raw');
-  expect(snapshot).toContain(': import sys\n: import  math');
-  expect(snapshot).toContain(':special button\n  :   Été & <code> "你好" \\ fin');
+  expect(snapshot).toContain('div\n  : import sys\n  : import  math');
+  expect(snapshot).toContain(':special button :   Été & <code> "你好" \\ fin');
   expect(snapshot).not.toContain('mtk18');
 });
 
@@ -576,32 +573,32 @@ test('tooltip attributes emit a presence marker without replacing accessible lab
   await cli.open('<span title="Private tooltip text"></span><span title=""></span><span data-tooltip-html="&lt;b&gt;Private HTML&lt;/b&gt;"></span><span data-tooltip=""></span><span data-tooltip-content=""></span><button id="tip" class="active" title="Private title" aria-label="Accessible name" aria-expanded="false" onclick="this.textContent=\'Changed\'"><span>Ac</span><span>tion</span></button><span data-testid="tip-test" data-tooltip-placement="top">Help</span><span role="tooltip">Visible help</span><span hidden title="Hidden tip">Secret</span>');
   const snapshot = await cli.run('snapshot', 'default', '--inline', '--raw');
   expect(snapshot.match(/^tooltip$/gm)).toHaveLength(5);
-  expect(snapshot).toContain(':tip button tooltip expanded=false label="Accessible name"\n  : Action');
-  expect(snapshot).toMatch(/tooltip data-testid=tip-test\n  : Help/);
-  expect(snapshot).toMatch(/role=tooltip\n  : Visible help/);
+  expect(snapshot).toContain(':tip button tooltip expanded=false label="Accessible name" : Action');
+  expect(snapshot).toMatch(/tooltip data-testid=tip-test : Help/);
+  expect(snapshot).toMatch(/role=tooltip : Visible help/);
   expect(snapshot).not.toContain('Private');
   expect(snapshot).not.toContain('data-tooltip');
   expect(snapshot).not.toContain('Secret');
   await cli.run('click', 'default', '#tip');
-  expect(await cli.run('snapshot', 'default', '#tip', '--inline')).toContain('tooltip expanded=false label="Accessible name"\n  : Changed');
+  expect(await cli.run('snapshot', 'default', '#tip', '--inline')).toContain('tooltip expanded=false label="Accessible name" : Changed');
 });
 
 // Port the Python Steam row regression: image, nested text, tooltip, then price.
 test('nested Steam-like rows preserve text around kept images and empty tooltips', async ({ cli }) => {
   await cli.open('<a id="game"><div class="search_capsule"><img alt="Cover"></div><div class="responsive_search_name_combined"><div><span>Kingdom Come: </span><span>Deliverance II</span><span class="platform_img win"></span></div><div>4 Feb, 2025</div><div><span class="search_review_summary positive" data-tooltip-html="Very Positive..."></span></div><div><span>59,99</span><span>€</span></div></div></a>');
   const snapshot = await cli.run('snapshot', 'default', '--inline', '--raw');
-  expect(snapshot).toMatch(/a id=game\n  img alt=Cover\n  : Kingdom Come: Deliverance II\n  \.platform_img\n  : 4 Feb, 2025\n  tooltip\n  : 59,99€/);
+  expect(snapshot).toMatch(/^a\n  img alt=Cover\n  div\n    div\n      : Kingdom Come: Deliverance II\n      \.platform_img\n    : 4 Feb, 2025\n    tooltip\n    : 59,99€/);
   expect(snapshot).not.toContain('Very Positive');
   expect(snapshot.split('\n').filter(line => /^ +$/.test(line))).toHaveLength(0);
 });
 
 test('tabs keep separate reference registries', async ({ cli }) => {
   await cli.open('<button>First tab</button>');
-  const first = (await cli.run('snapshot', 'default', '--inline')).match(/(:\d+) button\n  : First tab/)![1];
+  const first = (await cli.run('snapshot', 'default', '--inline')).match(/(:\d+) button : First tab/)![1];
   await cli.run('tab-new', 'default', cli.url('<p>No targets</p>'));
   expect((await cli.result('click', 'default', first)).exitCode).toBe(1);
   await cli.run('tab-select', 'default', '0');
-  expect(await cli.run('snapshot', 'default', '--inline')).toContain(`${first} button\n  : First tab`);
+  expect(await cli.run('snapshot', 'default', '--inline')).toContain(`${first} button : First tab`);
   await cli.run('click', 'default', first);
 });
 
@@ -620,6 +617,6 @@ test('configured test attributes, special IDs, element boxes and live selection 
   await cli.run('select', 'default', ':pick', 'b');
   const current = await cli.run('snapshot', 'default', '--inline');
   expect(current).toContain('value=special@example.com');
-  expect(current).toContain(`${custom} button data-pw=custom\n  : Changed`);
-  expect(current).toMatch(/:\d+ option selected value=b\n    : B/);
+  expect(current).toContain(`${custom} button data-pw=custom : Changed`);
+  expect(current).toMatch(/:\d+ option selected value=b : B/);
 });

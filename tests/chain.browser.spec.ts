@@ -35,7 +35,7 @@ test('two Enter actions produce one final snapshot and ordinary commands keep ca
   const output = await cli.run('press', 'default', 'Enter', '--then', 'press', 'Enter');
   expect(output.split('\n').filter(line => line.endsWith('.atml'))).toHaveLength(1);
   expect(snapshots(cli.cwd)).toHaveLength(before + 1);
-  expect(fs.readFileSync(path.resolve(cli.cwd, output.split('\n').at(-1)!), 'utf8')).toContain('  : 3');
+  expect(fs.readFileSync(path.resolve(cli.cwd, output.split('\n').at(-1)!), 'utf8')).toContain(':counter button : 3');
   expect(await cli.run('press', 'default', 'Enter')).toMatch(/^ok\n.*\.atml$/);
   expect(snapshots(cli.cwd)).toHaveLength(before + 2);
 });

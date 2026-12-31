@@ -24,7 +24,7 @@ for (const role of ['progressbar', 'meter', 'slider', 'spinbutton']) {
       attrs: { role, valuenow: '0', valuemin: '-5', valuemax: '10.5', valuetext: 'Zero items' },
       children: [text('Visible caption')],
     };
-    expect(render(control)).toBe(`role=${role} valuemax=10.5 valuemin=-5 valuenow=0 valuetext="Zero items"\n  : Visible caption`);
+    expect(render(control)).toBe(`role=${role} valuemax=10.5 valuemin=-5 valuenow=0 valuetext="Zero items" : Visible caption`);
     expect(render(control, 1)).toBe(`role=${role} valuemax=10.5 valuemin=-5 valuenow=0 valuetext="Zero items"`);
   });
 }
@@ -42,16 +42,16 @@ test('merges inline elements and adjacent text nodes under a kept counter', () =
     children: [strong, text(' item'), text('s'), text(' left')],
   };
   const refs = new WeakMap([[counter, ':1']]);
-  expect(renderAtml(counter, refs)).toBe(':1 data-testid=todo-count\n  : 2 items left');
+  expect(renderAtml(counter, refs)).toBe(':1 data-testid=todo-count : 2 items left');
   strong.children = [text('1')];
   counter.children = [strong, text(' item left')];
-  expect(renderAtml(counter, refs)).toBe(':1 data-testid=todo-count\n  : 1 item left');
+  expect(renderAtml(counter, refs)).toBe(':1 data-testid=todo-count : 1 item left');
   expect(renderAtml(counter, refs, 1)).toBe(':1 data-testid=todo-count');
-  expect(renderAtml(counter, refs, 2)).toBe(':1 data-testid=todo-count\n  : 1 item left');
+  expect(renderAtml(counter, refs, 2)).toBe(':1 data-testid=todo-count : 1 item left');
 
   strong.kept = true;
   strong.showTag = true;
-  expect(renderAtml(counter, refs)).toBe(':1 data-testid=todo-count\n  strong\n    : 1\n  :  item left');
+  expect(renderAtml(counter, refs)).toBe(':1 data-testid=todo-count\n  strong : 1\n  :  item left');
 });
 
 test('renders field history headers and separate body lines inside a table cell', () => {
@@ -104,8 +104,8 @@ test('keeps nested references and block boundaries inside flattened inline wrapp
     text('Avant '), element('button', 'action', [text('Go')]), text(' après'),
     flatten([text('Bloc')]), text('Fin'),
   ] }];
-  expect(render(element('div', 'content', children))).toBe('id=content\n  : Avant \n  :action button\n    : Go\n  :  après\n  : Bloc\n  : Fin');
-  expect(render(flatten(children))).toBe(': Avant \n:action button\n  : Go\n: après\n: Bloc\n: Fin');
+  expect(render(element('div', 'content', children))).toBe('id=content\n  : Avant \n  :action button : Go\n  :  après\n  : Bloc\n  : Fin');
+  expect(render(flatten(children))).toBe(': Avant \n:action button : Go\n: après\n: Bloc\n: Fin');
 });
 
 test('starts root elements at column zero and indents text alongside child elements', () => {
@@ -115,8 +115,8 @@ test('starts root elements at column zero and indents text alongside child eleme
     element('button', 'submit', [text('Envoyer')]),
   ]);
   const tree: AtmlNode = { tag: 'body', children: [form, element('button', 'cancel', [text('Annuler')])] };
-  expect(render(tree)).toBe('form id=login\n  : Connexion\n  :email input\n  :submit button\n    : Envoyer\n:cancel button\n  : Annuler');
-  expect(render(form)).toBe('form id=login\n  : Connexion\n  :email input\n  :submit button\n    : Envoyer');
+  expect(render(tree)).toBe('form id=login\n  : Connexion\n  :email input\n  :submit button : Envoyer\n:cancel button : Annuler');
+  expect(render(form)).toBe('form id=login\n  : Connexion\n  :email input\n  :submit button : Envoyer');
 });
 
 test('indents merged text through flattened wrappers and keeps text boundaries', () => {
@@ -127,7 +127,7 @@ test('indents merged text through flattened wrappers and keeps text boundaries',
     text(' après'),
     flatten([text('Bloc')]),
   ])]);
-  expect(render(tree)).toBe('id=content\n  : Bonjour \n  :action button\n    : Go\n  : après\n  : Bloc');
+  expect(render(tree)).toBe('id=content\n  : Bonjour \n  :action button : Go\n  : après\n  : Bloc');
   expect(render(flatten([text('Avant '), element('button', 'action'), text(' après')]))).toBe(': Avant \n:action button\n: après');
 });
 
@@ -140,13 +140,13 @@ test('uses indentation without blank separators between siblings or after return
     flatten([element('button', 'third')]),
     element('button', 'fourth', [text('Fin')]),
   ]);
-  expect(render(tree)).toBe('form id=content\n  :first button\n    : Go\n  : Suite\n  :second button\n  : Bloc\n  :third button\n  :fourth button\n    : Fin');
+  expect(render(tree)).toBe('form id=content\n  :first button : Go\n  : Suite\n  :second button\n  : Bloc\n  :third button\n  :fourth button : Fin');
   expect(render(tree, 2)).toBe('form id=content\n  :first button\n  : Suite\n  :second button\n  : Bloc\n  :third button\n  :fourth button');
 });
 
 test('adds indentation without consuming meaningful text spaces or special characters', () => {
-  expect(render(element('button', 'special', [text('  Été & <code> "你好" \\ fin\u00a0\u00a0')]))).toBe(':special button\n  :  Été & <code> "你好" \\ fin  ');
-  expect(render(element('button', 'code', [flatten([text('\u00a0\u00a0code')])]))).toBe(':code button\n  :   code');
+  expect(render(element('button', 'special', [text('  Été & <code> "你好" \\ fin\u00a0\u00a0')]))).toBe(':special button :  Été & <code> "你好" \\ fin  ');
+  expect(render(element('button', 'code', [flatten([text('\u00a0\u00a0code')])]))).toBe(':code button :   code');
 });
 
 test('marks direct root text and text resembling element syntax', () => {
@@ -158,16 +158,18 @@ test('retains numeric test IDs as attributes even when they match the ref number
   expect(renderAtml(button, new WeakMap([[button, ':13']]))).toBe(':13 button data-testid=13');
 });
 
-test('retains numeric HTML IDs even when they match the numeric ref', () => {
+test('unusable IDs of referenced elements are shown only when configured', () => {
   const button: AtmlNode = { tag: 'button', kept: true, attrs: { id: '13' } };
-  expect(renderAtml(button, new WeakMap([[button, ':13']]))).toBe(':13 button id=13');
+  const refs = new WeakMap([[button, ':13']]);
+  expect(renderAtml(button, refs)).toBe(':13 button');
+  expect(renderAtml(button, refs, undefined, { keepAttrs: new WeakMap([[button, ['id']]]) })).toBe(':13 button id=13');
 });
 
 test('preserves one-based depth limits after removing initial indentation', () => {
   const tree = element('form', 'login', [text('Label'), element('button', 'submit', [text('Go')])]);
   expect(render(tree, 1)).toBe('form id=login');
   expect(render(tree, 2)).toBe('form id=login\n  : Label\n  :submit button');
-  expect(render(tree, 3)).toBe('form id=login\n  : Label\n  :submit button\n    : Go');
+  expect(render(tree, 3)).toBe('form id=login\n  : Label\n  :submit button : Go');
   expect(render({ tag: 'body', children: [flatten([text('Root')])] }, 1)).toBe(': Root');
   expect(render({ tag: 'body', children: [] })).toBe('(empty page)');
 });

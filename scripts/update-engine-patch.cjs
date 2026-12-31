@@ -5,10 +5,13 @@ const root = path.resolve(__dirname, '..');
 const source = path.join(root, '.upstream', 'playwright');
 const paths = [
   'packages/playwright-core/src/server/browserContext.ts',
+  'packages/playwright-core/src/server/dom.ts',
   'packages/playwright-core/src/server/network.ts',
   'packages/playwright-core/src/server/chromium/crNetworkManager.ts',
   'packages/injected/src/ariaSnapshot.ts',
   'packages/injected/src/injectedScript.ts',
+  'packages/injected/src/roleUtils.ts',
+  'packages/injected/src/selectorGenerator.ts',
   'packages/playwright-core/src/tools',
   ':(exclude)packages/playwright-core/src/tools/skills',
   'utils/build/build.js',

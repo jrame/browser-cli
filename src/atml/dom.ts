@@ -9,8 +9,12 @@ export type AtmlNode = {
   children?: AtmlNode[]; box?: number[]; block?: boolean; tooltip?: boolean; showTag?: boolean; noPointerBox?: boolean;
 };
 export type NativeRegistration = { ref: string; documentId: string; key: number };
+export type DomHost = {
+  register(element: Element): NativeRegistration;
+  accessibleName(element: Element): string;
+};
 
-export function extractAtmlDom(root: Element, options: DomOptions, register: (element: Element) => NativeRegistration): AtmlNode {
+export function extractAtmlDom(root: Element, options: DomOptions, host: DomHost): AtmlNode {
   root.dispatchEvent(new Event('__browser_atml_refresh__', { bubbles: true, composed: true }));
   const alwaysKeep = new Set('button a input select textarea form img label table tr td th thead tbody video audio iframe frame dialog details summary option optgroup header footer'.split(' '));
   const stateClasses = new Set('active disabled hidden open closed selected checked error warning success focused collapsed expanded current loading highlighted'.split(' '));
@@ -35,6 +39,7 @@ export function extractAtmlDom(root: Element, options: DomOptions, register: (el
   for (const attr of options.keep_attrs) allowedAttrs.add(attr);
   allowedAttrs.add(options.testIdAttribute);
   const classPattern = options.class_regex ? new RegExp(options.class_regex) : undefined;
+  const hasContent = (node: AtmlNode): boolean => !!node.text?.trim() || !!node.attrs?.alt?.trim() || !!node.attrs?.label || !!node.children?.some(hasContent);
   // Validate once so a typo never silently hides a site-specific rule.
   for (const selector of options.remove_selectors) root.ownerDocument.querySelector(selector);
   // Python str.split() includes Unicode whitespace and preserves duplicate
@@ -50,17 +55,38 @@ export function extractAtmlDom(root: Element, options: DomOptions, register: (el
       // These are the actual characters removed by the Python-embedded JS.
       // Keep NBSP intact until the renderer's final normalization step.
       const text = (node.nodeValue || '').replace(/[\u202a\u202c]/g, '');
-      return text ? { text } : undefined;
+      if (!text) return;
+      // Line breaks and indentation are content in preformatted text.
+      if (node.parentElement && /^(?:pre|break-spaces)/.test(getComputedStyle(node.parentElement).whiteSpace)) {
+        const children: AtmlNode[] = [];
+        text.split('\n').forEach((line, index) => {
+          if (index) children.push({ tag: 'br', block: true, children: [] });
+          if (line) children.push({ text: line.replace(/\t/g, '  ').replace(/ /g, '\u00a0') });
+        });
+        return children.length === 1 && children[0].text ? children[0] : { tag: 'span', block: false, children };
+      }
+      return { text };
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return;
     const element = node as Element;
     const tag = element.tagName.toLowerCase();
     if (omitted.has(tag) || options.remove_selectors.some(selector => element.matches(selector))) return;
     const style = getComputedStyle(element);
-    if (style.display === 'none' || style.visibility === 'hidden') return;
-    const inlineStyle = element.getAttribute('style') || '';
-    if (inlineStyle.includes('display: none') || inlineStyle.includes('display:none') ||
-        inlineStyle.includes('visibility: hidden') || inlineStyle.includes('visibility:hidden')) return;
+    if (style.display === 'none') return;
+    // The outer display controls text boundaries; inline-block/flex/grid do not
+    // introduce spaces, while BR remains a line break even with inline display.
+    // Items side by side in a flex row read as one line, stacked ones do not.
+    const parentStyle = element.parentElement ? getComputedStyle(element.parentElement) : undefined;
+    const inRow = !!parentStyle && /flex/.test(parentStyle.display) && parentStyle.flexDirection.startsWith('row');
+    const block = tag === 'br' || (!inRow && !/^(inline($|[- ])|contents$)/.test(style.display));
+    const assigned = element.tagName === 'SLOT' ? (element as HTMLSlotElement).assignedNodes({ flatten: true }) : [];
+    const childNodes = element instanceof HTMLTextAreaElement ? [] : assigned.length ? assigned : element.shadowRoot ? Array.from(element.shadowRoot.childNodes) : Array.from(element.childNodes);
+    // A descendant can opt back into visibility: drop only the hidden element
+    // and its own text.
+    if (style.visibility !== 'visible') {
+      const children = childNodes.filter(child => child.nodeType === Node.ELEMENT_NODE).map(visit).filter(child => !!child);
+      return children.length ? { tag, block, children } : undefined;
+    }
     const attrs: Record<string, string> = {};
     const rangeControl = rangeRoles.has(element.getAttribute('role') || '');
     let tooltip = false;
@@ -99,7 +125,7 @@ export function extractAtmlDom(root: Element, options: DomOptions, register: (el
     else if (element instanceof HTMLInputElement || element instanceof HTMLSelectElement) {
       // An empty control has no value worth showing.
       if (!element.value) delete attrs.value;
-      else attrs.value = element instanceof HTMLInputElement && element.type === 'password' ? '****' : element.value;
+      else attrs.value = element instanceof HTMLInputElement && (element.type === 'password' || /\b(?:current|new)-password\b/i.test(element.getAttribute('autocomplete') || '')) ? '****' : element.value;
       if ('checked' in element) {
         if (element.checked) attrs.checked = 'true';
         else delete attrs.checked;
@@ -123,16 +149,16 @@ export function extractAtmlDom(root: Element, options: DomOptions, register: (el
     // commonly delegate at the document or application root.
     const actionable = element.matches('button,input:not([type="hidden"]),select,textarea,summary,option,a[href],area[href],label[for],audio[controls],video[controls]') ||
       interactiveRoles.has(element.getAttribute('role') || '') || 'onclick' in attrs || !!attrs.on ||
-      (element instanceof HTMLElement && (element.isContentEditable ||
+      (element instanceof HTMLElement && ((element.isContentEditable && !element.parentElement?.isContentEditable) ||
         (element.hasAttribute('tabindex') && element.tabIndex >= 0)));
+    // An ID is shown only as a reference: on actionable elements, and on forms.
+    const referenced = actionable || (tag === 'form' && !!attrs.id);
+    if (!referenced && !options.keep_attrs.includes('id')) delete attrs.id;
     const kept = alwaysKeep.has(tag) || options.keep_tags.includes(tag) || 'id' in attrs || 'role' in attrs ||
       options.testIdAttribute in attrs || 'onclick' in attrs || !!attrs.on || tooltip || !!classes.length ||
       actionable || options.keep_attrs.some(attr => attr in attrs);
-    // The outer display controls text boundaries; inline-block/flex/grid do not
-    // introduce spaces, while BR remains a line break even with inline display.
-    const block = tag === 'br' || !/^(inline($|[- ])|contents$)/.test(style.display);
     const showTag = alwaysKeep.has(tag) || options.keep_tags.includes(tag);
-    const result: AtmlNode = { tag, attrs, classes, kept, actionable, tooltip, block, showTag, children: [] };
+    const result: AtmlNode = { tag, attrs, classes, kept, actionable: referenced, tooltip, block, showTag, children: [] };
     // A reference identifies a target, not a promise of pointer actionability.
     // Preserve zero-size keyboard inputs and report geometry separately from
     // CSS visibility, focusability, hit testing and Playwright's live checks.
@@ -141,7 +167,7 @@ export function extractAtmlDom(root: Element, options: DomOptions, register: (el
     if (keyboardInput && !Array.from(element.getClientRects()).some(rect => rect.width > 0 && rect.height > 0))
       result.noPointerBox = true;
     if (kept) {
-      const identity = register(element);
+      const identity = host.register(element);
       result.nativeRef = identity.ref;
       result.documentId = identity.documentId;
       result.key = identity.key;
@@ -150,11 +176,9 @@ export function extractAtmlDom(root: Element, options: DomOptions, register: (el
         result.box = [rect.x, rect.y, rect.width, rect.height].map(Math.round);
       }
     }
-    const assigned = element.tagName === 'SLOT' ? (element as HTMLSlotElement).assignedNodes({ flatten: true }) : [];
-    const children = element instanceof HTMLTextAreaElement ? [] : assigned.length ? assigned : element.shadowRoot ? Array.from(element.shadowRoot.childNodes) : Array.from(element.childNodes);
     // Its child text is only the default value; show what the user typed.
     if (element instanceof HTMLTextAreaElement && element.value) result.children!.push({ text: element.value });
-    for (const child of children) {
+    for (const child of childNodes) {
       const extracted = visit(child);
       if (extracted) result.children!.push(extracted);
     }
@@ -163,6 +187,14 @@ export function extractAtmlDom(root: Element, options: DomOptions, register: (el
     const indentation = (node: AtmlNode) => node.text !== undefined && !node.text.trim() && !node.text.includes('\u00a0');
     while (result.children!.length && indentation(result.children![0])) result.children!.shift();
     while (result.children!.length && indentation(result.children![result.children!.length - 1])) result.children!.pop();
+    // Icon-only controls are named by an SVG title, a tooltip or another element.
+    // Show that name when nothing visible in the snapshot identifies the target.
+    if (actionable && !attrs.label) {
+      const control = element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement;
+      const named = control ? !!element.labels?.length || !!attrs.placeholder || !!attrs.alt || (element instanceof HTMLInputElement && ['submit', 'button', 'reset'].includes(element.type) && !!attrs.value) : hasContent(result);
+      const name = named ? '' : host.accessibleName(element).trim();
+      if (name) attrs.label = name;
+    }
     return result;
   };
   return visit(root) || { children: [] };

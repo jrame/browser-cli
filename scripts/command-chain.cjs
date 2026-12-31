@@ -25,7 +25,7 @@ function splitCommands(argv) {
   const { minimist } = require(path.join(core, 'lib/tools/cli-client/minimist.js'));
   const { rejectSessionFlags, takeSessionArgument } = require(path.join(core, 'lib/tools/cli-client/program.js'));
   const help = require(path.join(core, 'lib/tools/cli-client/help.json'));
-  const options = { boolean: [...help.booleanOptions, 'inline', 'all', 'g', 'help', 'json', 'raw', 'version'], string: ['_'] };
+  const options = { boolean: [...help.booleanOptions, 'diff', 'inline', 'all', 'g', 'help', 'json', 'raw', 'version'], string: ['_'] };
   let session;
   let unknownCommand = false;
   return commands.map(command => {

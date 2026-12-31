@@ -10,7 +10,7 @@ export type AtmlOptions = {
   class_regex?: string;
 };
 export type AtmlRule = Partial<AtmlOptions> & { name: string; url: string; priority?: number };
-export type AtmlConfig = AtmlOptions & { rules: AtmlRule[]; allowed_urls: string[] };
+export type AtmlConfig = AtmlOptions & { rules: AtmlRule[]; allowed_urls: string[]; diff: boolean };
 const lists = ['keep_attrs', 'keep_tags', 'remove_selectors'] as const;
 
 export function normalizeMatchUrl(value: string): string {
@@ -95,13 +95,14 @@ export function parseAtmlConfig(source: string): AtmlConfig {
     }
     return result;
   };
+  if (raw.diff !== undefined && typeof raw.diff !== 'boolean') throw new Error('atml.diff must be true or false');
   const rules: AtmlRule[] = [];
   for (const [name, value] of Object.entries(raw.rules || {}) as [string, any][]) {
     if (!value || typeof value.url !== 'string' || !value.url.trim()) throw new Error(`ATML rule ${name} requires a URL`);
     if (value.priority !== undefined && !Number.isInteger(value.priority)) throw new Error(`ATML rule ${name} priority must be an integer`);
     rules.push({ name, url: value.url.trim(), priority: value.priority || 0, ...options(value, `atml.rules.${name}`) });
   }
-  return { keep_attrs: [], keep_tags: [], remove_selectors: [], ...options(raw, 'atml'), rules, allowed_urls };
+  return { keep_attrs: [], keep_tags: [], remove_selectors: [], ...options(raw, 'atml'), rules, allowed_urls, diff: !!raw.diff };
 }
 
 export function navigationUrlAllowed(url: string, patterns: readonly string[] | undefined): boolean {

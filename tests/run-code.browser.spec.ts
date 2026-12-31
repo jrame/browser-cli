@@ -22,16 +22,16 @@ for (const mode of ['compact', 'raw', 'json']) {
         const response = JSON.parse(output);
         expect(response.result).toBe('"1"');
         if (inline)
-          expect(response.snapshot).toContain(':counter button\n  : 1');
+          expect(response.snapshot).toContain(':counter button : 1');
         else
-          expect(fs.readFileSync(path.resolve(cli.cwd, response.snapshot.file), 'utf8')).toContain(':counter button\n  : 1');
+          expect(fs.readFileSync(path.resolve(cli.cwd, response.snapshot.file), 'utf8')).toContain(':counter button : 1');
       } else if (inline) {
-        expect(output).toContain(':counter button\n  : 1');
+        expect(output).toContain(':counter button : 1');
       } else {
         const snapshot = output.match(/(?:^|\n)([^\n]*\.atml)(?:\n|$)/)?.[1]
           ?? output.match(/\[Snapshot\]\(([^)]+)\)/)?.[1];
         expect(snapshot).toBeTruthy();
-        expect(fs.readFileSync(path.resolve(cli.cwd, snapshot!), 'utf8')).toContain(':counter button\n  : 1');
+        expect(fs.readFileSync(path.resolve(cli.cwd, snapshot!), 'utf8')).toContain(':counter button : 1');
       }
       expect(await cli.run('eval', 'default', 'document.querySelector("#counter").textContent', '--raw')).toBe('"1"');
     });
@@ -46,9 +46,9 @@ test('file-backed chained commands run once each and capture only the final page
   const before = snapshots(cli.cwd).length;
   const output = await cli.run('run-code', 'default', '--filename=first.js', '--inline', '--then', 'run-code', '--filename', 'second.js', '--json');
   const result = JSON.parse(output.slice(output.indexOf('{')));
-  expect(fs.readFileSync(path.resolve(cli.cwd, result.snapshot.file), 'utf8')).toContain(':counter button\n  : 2');
+  expect(fs.readFileSync(path.resolve(cli.cwd, result.snapshot.file), 'utf8')).toContain(':counter button : 2');
   expect(snapshots(cli.cwd)).toHaveLength(before + 1);
-  expect(await cli.run('run-code', 'default', '--filename=first.js', '--then', 'run-code', '--filename=second.js', '--inline', '--raw')).toContain(':counter button\n  : 4');
+  expect(await cli.run('run-code', 'default', '--filename=first.js', '--then', 'run-code', '--filename=second.js', '--inline', '--raw')).toContain(':counter button : 4');
   expect(snapshots(cli.cwd)).toHaveLength(before + 1);
   for (const filename of ['first.js', 'second.js'])
     expect(fs.readFileSync(path.join(cli.cwd, filename), 'utf8')).toBe(source);

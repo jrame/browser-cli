@@ -17,20 +17,20 @@ test('startup listeners keep generic nodes actionable without changing reference
       root.firstChild.addEventListener('keydown', () => {});
     </script>`);
   const snapshot = JSON.parse(await cli.run('snapshot', 'default', '--inline', '--json')).snapshot;
-  expect(snapshot).toMatch(/(:\d+) on:click\n  : Registered/);
-  const action = snapshot.match(/(:\d+) on:click data-testid=action\n  : Test ID/)![1];
-  expect(snapshot).toContain(':custom on:click\n  : ID');
-  expect(snapshot).toMatch(/:\d+ on:keydown\n    : Shadow action/);
-  expect(snapshot).toMatch(/:\d+ on:change\n  : Authored/);
+  expect(snapshot).toMatch(/(:\d+) on:click : Registered/);
+  const action = snapshot.match(/(:\d+) on:click data-testid=action : Test ID/)![1];
+  expect(snapshot).toContain(':custom on:click : ID');
+  expect(snapshot).toMatch(/:\d+ on:keydown : Shadow action/);
+  expect(snapshot).toMatch(/:\d+ on:change : Authored/);
   expect(snapshot).not.toContain('on:animationend');
   expect(snapshot).not.toContain('Excluded');
-  const ref = snapshot.match(/(:\d+) on:click\n  : Registered/)![1];
-  expect(await cli.run('snapshot', 'default', '--inline')).toContain(`${ref} on:click\n  : Registered`);
+  const ref = snapshot.match(/(:\d+) on:click : Registered/)![1];
+  expect(await cli.run('snapshot', 'default', '--inline')).toContain(`${ref} on:click : Registered`);
   await cli.run('click', 'default', ref);
-  expect(await cli.run('snapshot', 'default', ref, '--inline')).toContain(`${ref} on:click\n  : Clicked`);
+  expect(await cli.run('snapshot', 'default', ref, '--inline')).toContain(`${ref} on:click : Clicked`);
   await cli.run('snapshot', 'default', '--inline');
   await cli.run('click', 'default', action);
-  expect(await cli.run('snapshot', 'default', '--inline')).toContain(`${action} on:click data-testid=action\n  : Clicked`);
+  expect(await cli.run('snapshot', 'default', '--inline')).toContain(`${action} on:click data-testid=action : Clicked`);
   expect(await cli.run('snapshot', 'default', '--format=yaml', '--inline')).toContain('[ref=');
 });
 
@@ -51,11 +51,11 @@ test('removal, capture identity, duplicate options and once clear only the match
   expect(snapshot).not.toContain('on:');
   expect(snapshot).not.toContain(':target');
   expect(snapshot).not.toContain(':once');
-  expect(snapshot).toContain('id=target');
+  expect(snapshot).toContain('\n: Target\n: Once');
   expect((await cli.result('click', 'default', ':target')).output).toContain('Unknown ATML ref');
   // Native form elements remain concise even when tracked.
   await cli.run('eval', 'default', '() => { document.body.innerHTML="<button>Native</button>"; document.querySelector("button").addEventListener("click", () => {}); }');
-  expect(await cli.run('snapshot', 'default', '--inline')).toMatch(/:\d+ button\n  : Native/);
+  expect(await cli.run('snapshot', 'default', '--inline')).toMatch(/:\d+ button : Native/);
 });
 
 test('aborted and timed out signals leave no persistent hints even when abort events are stopped', async ({ cli }) => {
@@ -100,7 +100,7 @@ test('context instrumentation runs before scripts in new tabs, popups, frames an
     expect(await cli.run('snapshot', 'default', '--inline')).toContain('Clicked frame');
     await cli.run('run-code', 'default', `async page => { await page.evaluate(url => { const frame=document.createElement('iframe'); frame.src=url;document.body.append(frame); }, 'http://127.0.0.1:${childPort}/dynamic'); await page.waitForFunction(() => document.querySelectorAll('iframe').length === 2); await page.frames()[2].waitForSelector('#frame'); }`);
     const dynamic = await cli.run('snapshot', 'default', '--inline');
-    expect(dynamic.match(/on:click id=frame\n    : (?:Clicked )?frame/g)).toHaveLength(2);
+    expect(dynamic.match(/^ *:\d+ on:click : (?:Clicked )?frame$/gm)).toHaveLength(2);
     await cli.run('tab-new', 'default', url);
     expect(await cli.run('snapshot', 'default', '--inline')).toContain(':main on:click');
     await cli.run('goto', 'default', url + '/navigation');
