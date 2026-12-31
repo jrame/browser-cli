@@ -16,9 +16,10 @@ release, which the one-line installers download; any other suffix (for example
 1. **Bump the version** in `package.json`, then run `npm install` to sync
    `package-lock.json`.
 
-2. **Verify locally** (optional, the workflow does it too):
+2. **Verify locally.** Required: do not push if a step fails.
    ```bash
    npm run build
+   npm run test:types
    npm test
    npm run package:release
    npm run verify:release
@@ -31,7 +32,15 @@ release, which the one-line installers download; any other suffix (for example
    git push origin main
    ```
 
-4. **Tag and push the tag.** The tag must equal `v` + `package.json` version,
+4. **Dry run on GitHub.** Start the Release workflow on `main` and wait until
+   every job passes, macOS included. Without a tag, it publishes nothing.
+   ```bash
+   gh workflow run release.yml --repo jrame/browser-cli --ref main
+   ```
+   If a job fails, fix it on `main` and start again: no tag has been used. If
+   macOS runners are not available, tell the user before tagging.
+
+5. **Tag and push the tag.** The tag must equal `v` + `package.json` version,
    otherwise the Release workflow fails.
    ```bash
    git tag v<version>
@@ -41,11 +50,11 @@ release, which the one-line installers download; any other suffix (for example
    verifies and publishes `browser-windows.zip`, `browser-linux.tar.gz`,
    `browser-macos.tar.gz` and their `.sha256` files.
 
-5. **Write release notes** on the GitHub release: user-visible changes since
+6. **Write release notes** on the GitHub release: user-visible changes since
    the previous `v*-atml.*` tag (`git log --oneline v<previous>..v<version>`),
    grouped as Highlights and Fixes.
 
 ## Dry run
 
-Run the **Release** workflow manually (workflow_dispatch) to build and download
-the archives as workflow artifacts without publishing.
+The manual run of step 4 also keeps the archives as workflow artifacts, which can
+be downloaded and tried before publishing.

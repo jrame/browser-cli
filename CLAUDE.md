@@ -79,6 +79,23 @@ page as well as before with fewer tokens, not when the file is smaller.
 - Mixed content keeps one line per item, so that references stay at the start of
   a line and are easy to find.
 
+## Before Pushing
+
+GitHub Actions confirms a result; it is not where problems are discovered.
+
+- Never push code, tests, scripts or patches before `npm run build`,
+  `npm run test:types` and `npm test` pass locally on what is pushed. Changes to
+  documentation only are exempt.
+- After changing a test, or when one fails only sometimes, repeat it under load
+  in both browsers: `npx playwright test <file> --repeat-each=10 --workers=5`.
+  CI runners are slower than this computer, so avoid short timeouts.
+- Test the content of the commit. If the checkout has changes that you did not
+  make, another session may be working in it: do not commit or rebuild over them;
+  say so, or test in a separate worktree.
+- Push a version tag only after the steps of `.claude/skills/dev/release.md`,
+  including the dry run on GitHub: macOS cannot be checked on this computer.
+- Report what was not verified before pushing, not after.
+
 ## Commit Convention
 
 Semantic commit messages: `label(scope): description`
