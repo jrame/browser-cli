@@ -11,7 +11,7 @@ export type AtmlNode = {
 export type NativeRegistration = { ref: string; documentId: string; key: number };
 export type DomHost = {
   register(element: Element): NativeRegistration;
-  accessibleName(element: Element): string;
+  accessibleName(element: Element, isIgnored: (element: Element) => boolean): string;
 };
 
 export function extractAtmlDom(root: Element, options: DomOptions, host: DomHost): AtmlNode {
@@ -49,6 +49,12 @@ export function extractAtmlDom(root: Element, options: DomOptions, host: DomHost
     if (classPattern?.test(value)) return true;
     const parts = value.toLowerCase().split(/[-_]/);
     return parts.some(part => stateClasses.has(part) || (!['button', 'a'].includes(tag) && componentClasses.has(part)));
+  });
+  // A name can come from elsewhere in the document (aria-labelledby), so the
+  // ancestors count too, up to the ones that also contain the named element.
+  const isRemovedFrom = (named: Element) => (element: Element) => options.remove_selectors.some(selector => {
+    const removed = element.closest(selector);
+    return !!removed && !removed.contains(named);
   });
   const visit = (node: Node): AtmlNode | undefined => {
     if (node.nodeType === Node.TEXT_NODE) {
@@ -192,7 +198,7 @@ export function extractAtmlDom(root: Element, options: DomOptions, host: DomHost
     if (actionable && !attrs.label) {
       const control = element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement;
       const named = control ? !!element.labels?.length || !!attrs.placeholder || !!attrs.alt || (element instanceof HTMLInputElement && ['submit', 'button', 'reset'].includes(element.type) && !!attrs.value) : hasContent(result);
-      const name = named ? '' : host.accessibleName(element).trim();
+      const name = named ? '' : host.accessibleName(element, isRemovedFrom(element)).trim();
       if (name) attrs.label = name;
     }
     return result;

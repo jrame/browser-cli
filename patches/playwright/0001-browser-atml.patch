@@ -56,7 +56,7 @@ index 42e3a0842..c4bfe00f4 100644
  
    return result;
 diff --git a/packages/injected/src/injectedScript.ts b/packages/injected/src/injectedScript.ts
-index d020ee1c1..44967f2a1 100644
+index d020ee1c1..8572918fe 100644
 --- a/packages/injected/src/injectedScript.ts
 +++ b/packages/injected/src/injectedScript.ts
 @@ -21,12 +21,13 @@ import { splitTestIdAttributeNames } from '@isomorphic/locatorUtils';
@@ -71,7 +71,7 @@ index d020ee1c1..44967f2a1 100644
  import { kLayoutSelectorNames, layoutSelectorScore } from './layoutSelectorUtils';
  import { createRoleEngine } from './roleSelectorEngine';
 -import { beginAriaCaches, endAriaCaches, getAriaDisabled, getAriaRole, getCheckedAllowMixed, getCheckedWithoutMixed, getElementAccessibleDescription, getElementAccessibleErrorMessage, getElementAccessibleNameText, getReadonly } from './roleUtils';
-+import { beginAriaCaches, endAriaCaches, getAriaDisabled, getAriaRole, getCheckedAllowMixed, getCheckedWithoutMixed, getElementAccessibleDescription, getElementAccessibleErrorMessage, getElementAccessibleNameText, getReadonly, isPasswordField, withMaskedPasswords } from './roleUtils';
++import { beginAriaCaches, endAriaCaches, getAriaDisabled, getAriaRole, getCheckedAllowMixed, getCheckedWithoutMixed, getElementAccessibleDescription, getElementAccessibleErrorMessage, getElementAccessibleNameText, getReadonly, isPasswordField, withIgnoredElements, withMaskedPasswords } from './roleUtils';
  import { SelectorEvaluatorImpl, sortInDOMOrder } from './selectorEvaluator';
  import { generateSelector } from './selectorGenerator';
  import { elementMatchesText, elementText, getElementLabels } from './selectorUtils';
@@ -83,7 +83,7 @@ index d020ee1c1..44967f2a1 100644
  
    // Recorder must use any external dependencies through InjectedScript.
    // Otherwise it will end up with a copy of all modules it uses, and any
-@@ -145,6 +147,38 @@ export class InjectedScript {
+@@ -145,6 +147,42 @@ export class InjectedScript {
      this.utils.builtins = new UtilityScript(window, options.isUnderTest).builtins;
      this._sdkLanguage = options.sdkLanguage;
      this._frameSeq = options.frameSeq;
@@ -92,6 +92,10 @@ index d020ee1c1..44967f2a1 100644
 +    let nextKey = 0;
 +    (window as any)[Symbol.for('browser.atml')] = {
 +      documentId,
++      fillsPasswordField: (element: Element) => {
++        const target = this.retarget(element, 'follow-label');
++        return !!target && isPasswordField(target);
++      },
 +      extract: (root: Element, atmlOptions: Parameters<typeof extractAtmlDom>[1]) => {
 +        for (const [ref, element] of this._browserAtmlElements) {
 +          if (!element.isConnected)
@@ -110,7 +114,7 @@ index d020ee1c1..44967f2a1 100644
 +        };
 +        beginAriaCaches();
 +        try {
-+          const tree = withMaskedPasswords(() => extractAtmlDom(root, atmlOptions, { register, accessibleName: element => normalizeWhiteSpace(getElementAccessibleNameText(element, false)) }));
++          const tree = withMaskedPasswords(() => extractAtmlDom(root, atmlOptions, { register, accessibleName: (element, isIgnored) => normalizeWhiteSpace(withIgnoredElements(isIgnored, () => getElementAccessibleNameText(element, false))) }));
 +          // One string crosses the protocol about ten times faster than the
 +          // equivalent object graph.
 +          return JSON.stringify({ documentId, tree });
@@ -122,7 +126,7 @@ index d020ee1c1..44967f2a1 100644
      this._testIdAttributeNameForStrictErrorAndConsoleCodegen = options.testIdAttributeName;
      this._evaluator = new SelectorEvaluatorImpl();
      this.consoleApi = new ConsoleAPI(this);
-@@ -761,7 +795,7 @@ export class InjectedScript {
+@@ -761,7 +799,7 @@ export class InjectedScript {
  
    _createAriaRefEngine() {
      const queryAll = (root: SelectorRoot, selector: string): Element[] => {
@@ -131,7 +135,7 @@ index d020ee1c1..44967f2a1 100644
        return result && result.element.isConnected ? [result.element] : [];
      };
      return { queryAll };
-@@ -1278,7 +1312,8 @@ export class InjectedScript {
+@@ -1278,7 +1316,8 @@ export class InjectedScript {
  
      const attrs = [];
      for (let i = 0; i < element.attributes.length; i++) {
@@ -142,10 +146,10 @@ index d020ee1c1..44967f2a1 100644
          continue;
        if (!value && this._booleanAttributes.has(name))
 diff --git a/packages/injected/src/roleUtils.ts b/packages/injected/src/roleUtils.ts
-index 3b274129d..c8d22566c 100644
+index 3b274129d..d2f0486db 100644
 --- a/packages/injected/src/roleUtils.ts
 +++ b/packages/injected/src/roleUtils.ts
-@@ -684,6 +684,28 @@ function insideTargetElement(options: AccessibleNameOptions) {
+@@ -684,9 +684,58 @@ function insideTargetElement(options: AccessibleNameOptions) {
    return options.embeddedInTargetElement === 'self' || options.embeddedInTargetElement === 'descendant';
  }
  
@@ -171,10 +175,40 @@ index 3b274129d..c8d22566c 100644
 +  }
 +}
 +
++let isIgnoredElement: ((element: Element) => boolean) | undefined;
++
++/** Accessible names computed by the callback leave these elements out. */
++export function withIgnoredElements<T>(isIgnored: (element: Element) => boolean, callback: () => T): T {
++  const previous = isIgnoredElement;
++  isIgnoredElement = isIgnored;
++  try {
++    return callback();
++  } finally {
++    isIgnoredElement = previous;
++  }
++}
++
++function textContentWithoutIgnored(node: Node): string {
++  if (!isIgnoredElement)
++    return node.textContent || '';
++  if (node.nodeType === Node.TEXT_NODE)
++    return node.nodeValue || '';
++  if (node.nodeType !== Node.ELEMENT_NODE || isIgnoredElement(node as Element))
++    return '';
++  return Array.from(node.childNodes, textContentWithoutIgnored).join('');
++}
++
  function getTextAlternativeInternal(element: Element, options: AccessibleNameOptions): CompositeString {
    if (options.visitedElements.has(element))
      return emptyCompositeString();
-@@ -746,6 +768,10 @@ function getTextAlternativeInternal(element: Element, options: AccessibleNameOpt
++  if (isIgnoredElement?.(element)) {
++    options.visitedElements.add(element);
++    return emptyCompositeString();
++  }
+ 
+   const childOptions: AccessibleNameOptions = {
+     ...options,
+@@ -746,12 +795,16 @@ function getTextAlternativeInternal(element: Element, options: AccessibleNameOpt
      const isOwnLabel = [...(element as (HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement)).labels || []].includes(element as any);
      const isOwnLabelledBy = (labelledBy || []).includes(element);
      if (!isOwnLabel && !isOwnLabelledBy) {
@@ -184,6 +218,13 @@ index 3b274129d..c8d22566c 100644
 +      }
        // Searchbox is a subclass of textbox, so it is handled the same way.
        if (role === 'textbox' || role === 'searchbox') {
+         options.visitedElements.add(element);
+         if (tagName === 'INPUT' || tagName === 'TEXTAREA')
+           return compositeString((element as HTMLInputElement | HTMLTextAreaElement).value, element, options.collectElements);
+-        return compositeString(element.textContent, element, options.collectElements);
++        return compositeString(textContentWithoutIgnored(element), element, options.collectElements);
+       }
+       if (['combobox', 'listbox'].includes(role)) {
          options.visitedElements.add(element);
 diff --git a/packages/injected/src/selectorGenerator.ts b/packages/injected/src/selectorGenerator.ts
 index fd6f85f9b..f13627fec 100644
@@ -306,7 +347,7 @@ index 6d00a3fc3..c7bee22cb 100644
        tempDirectories: [],
        attemptToGracefullyClose: async () => {
 diff --git a/packages/playwright-core/src/tools/backend/browserBackend.ts b/packages/playwright-core/src/tools/backend/browserBackend.ts
-index 2c21b83ca..57ad9c5b3 100644
+index 2c21b83ca..4aa9e520c 100644
 --- a/packages/playwright-core/src/tools/backend/browserBackend.ts
 +++ b/packages/playwright-core/src/tools/backend/browserBackend.ts
 @@ -119,7 +119,7 @@ export class BrowserBackend extends EventEmitter<{ disconnected: [], dynamictool
@@ -314,7 +355,7 @@ index 2c21b83ca..57ad9c5b3 100644
      const cwd = rawArguments._meta?.cwd;
      const raw = !!rawArguments._meta?.raw;
 -    const response = new Response(context, name, parsedArguments, { relativeTo: cwd, raw, json });
-+    const response = new Response(context, name, parsedArguments, { relativeTo: cwd, raw, json, format: rawArguments._meta?.format, inline: rawArguments._meta?.inline, diff: rawArguments._meta?.diff, atmlConfig: rawArguments._meta?.atmlConfig, chainSnapshot: rawArguments._meta?.chainSnapshot });
++    const response = new Response(context, name, parsedArguments, { relativeTo: cwd, raw, json, format: rawArguments._meta?.format, inline: rawArguments._meta?.inline, diff: rawArguments._meta?.diff, actsOnPage: tool?.schema.type === 'input' || name === 'browser_handle_dialog', atmlConfig: rawArguments._meta?.atmlConfig, chainSnapshot: rawArguments._meta?.chainSnapshot });
      context.setRunningTool(name);
      let responseObject: mcpServer.CallToolResult & { isClose?: boolean };
      try {
@@ -544,10 +585,10 @@ index 3251df89b..66738a609 100644
    return line.length - line.trimStart().length;
  }
 diff --git a/packages/playwright-core/src/tools/backend/keyboard.ts b/packages/playwright-core/src/tools/backend/keyboard.ts
-index f8f3abd27..aa822212b 100644
+index f8f3abd27..7067bdbe0 100644
 --- a/packages/playwright-core/src/tools/backend/keyboard.ts
 +++ b/packages/playwright-core/src/tools/backend/keyboard.ts
-@@ -19,6 +19,16 @@ import { escapeWithQuotes } from '@isomorphic/stringUtils';
+@@ -19,6 +19,30 @@ import { escapeWithQuotes } from '@isomorphic/stringUtils';
  import { defineTabTool } from './tool';
  import { elementSchema } from './snapshot';
  
@@ -556,15 +597,29 @@ index f8f3abd27..aa822212b 100644
 +// Code logs are written to disk: passwords must not end up in them.
 +const maskedText = '****';
 +
++const shortcutKey = /^(?:ControlOrMeta|(?:Control|Alt|Meta)(?:Left|Right)?)$/;
++const silentKey = /^(?:Escape|F\d+|Enter|NumpadEnter|Tab|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Arrow(?:Left|Up|Right|Down)|Shift(?:Left|Right)?|CapsLock|NumLock|ScrollLock|AltGraph|ContextMenu|PrintScreen|Pause)$/;
++
++// Lists the keys that type nothing, so that every other name (`a`, `KeyA`,
++// `Shift+Digit1`, `Numpad7`, a mistyped key) counts as text.
++function mayTypeText(key: string): boolean {
++  for (const part of key.split('+')) {
++    if (shortcutKey.test(part))
++      return false;
++    if (!silentKey.test(part))
++      return true;
++  }
++  return false;
++}
++
 +async function loggedKey(tab: Tab, key: string): Promise<string> {
-+  const typesCharacter = /^(?:Shift\+)?.$/u.test(key);
-+  return typesCharacter && await tab.isTypingPassword() ? maskedText : key;
++  return mayTypeText(key) && await tab.isTypingPassword() ? maskedText : key;
 +}
 +
  const press = defineTabTool({
    capability: 'core-input',
  
-@@ -33,8 +43,9 @@ const press = defineTabTool({
+@@ -33,8 +57,9 @@ const press = defineTabTool({
    },
  
    handle: async (tab, params, response) => {
@@ -576,7 +631,7 @@ index f8f3abd27..aa822212b 100644
      if (params.key === 'Enter') {
        response.setIncludeSnapshot();
        await tab.waitForCompletion(async () => {
-@@ -62,8 +73,11 @@ const pressSequentially = defineTabTool({
+@@ -62,8 +87,11 @@ const pressSequentially = defineTabTool({
    },
  
    handle: async (tab, params, response) => {
@@ -590,7 +645,7 @@ index f8f3abd27..aa822212b 100644
      await tab.page.keyboard.type(params.text);
      if (params.submit) {
        response.addCode(`await page.keyboard.press('Enter');`);
-@@ -94,14 +108,15 @@ const type = defineTabTool({
+@@ -94,14 +122,15 @@ const type = defineTabTool({
    handle: async (tab, params, response) => {
      const { locator, resolved, selector } = await tab.targetLocator(params);
      const secret = tab.context.lookupSecret(params.text);
@@ -608,7 +663,7 @@ index f8f3abd27..aa822212b 100644
          await locator.fill(secret.value, tab.actionTimeoutOptions);
        }
  
-@@ -134,7 +149,7 @@ const keydown = defineTabTool({
+@@ -134,7 +163,7 @@ const keydown = defineTabTool({
    },
  
    handle: async (tab, params, response) => {
@@ -617,7 +672,7 @@ index f8f3abd27..aa822212b 100644
      await tab.page.keyboard.down(params.key);
    },
  });
-@@ -154,7 +169,7 @@ const keyup = defineTabTool({
+@@ -154,7 +183,7 @@ const keyup = defineTabTool({
    },
  
    handle: async (tab, params, response) => {
@@ -677,10 +732,10 @@ index 66bbf6efc..4615b6101 100644
      const logLine = `[${String(relativeTime).padStart(8, ' ')}ms] ${this._context.redactSecrets(text)}\n`;
      await fs.promises.appendFile(this._file, logLine);
 diff --git a/packages/playwright-core/src/tools/backend/response.ts b/packages/playwright-core/src/tools/backend/response.ts
-index 9a8a99f51..ba652ba6a 100644
+index 9a8a99f51..f731b32d3 100644
 --- a/packages/playwright-core/src/tools/backend/response.ts
 +++ b/packages/playwright-core/src/tools/backend/response.ts
-@@ -18,14 +18,15 @@ import fs from 'fs';
+@@ -18,14 +18,17 @@ import fs from 'fs';
  import path from 'path';
  
  import debug from 'debug';
@@ -691,6 +746,8 @@ index 9a8a99f51..ba652ba6a 100644
  
 -import { outputDir as resolveOutputDir } from './context';
 +import { outputDir as resolveOutputDir, outputTimestamp } from './context';
++import { loadAtmlConfig } from './atml/config';
++import { diffAtml } from './atml/diff';
  
  import type * as playwright from '../../..';
  import type * as actions from '@isomorphic/codegen/actions';
@@ -698,7 +755,7 @@ index 9a8a99f51..ba652ba6a 100644
  import type { CodeItem } from './codegen';
  import type { TabHeader } from './tab';
  import type { CallToolResult, ImageContent, TextContent } from '@modelcontextprotocol/sdk/types.js';
-@@ -43,6 +44,7 @@ type SectionContent = string[] | { json: unknown };
+@@ -43,6 +46,7 @@ type SectionContent = string[] | { json: unknown };
  
  type Section = {
    title: string;
@@ -706,7 +763,7 @@ index 9a8a99f51..ba652ba6a 100644
    key?: string; // Property name in the json output, defaults to the lower-cased title.
    content: SectionContent;
    isError?: boolean;
-@@ -59,8 +61,15 @@ export class Response {
+@@ -59,8 +63,16 @@ export class Response {
    private _includeSnapshotRoot: playwright.Locator | undefined;
    private _includeSnapshotDepth: number | undefined;
    private _includeSnapshotBoxes: boolean | undefined;
@@ -717,12 +774,13 @@ index 9a8a99f51..ba652ba6a 100644
 +  readonly snapshotInline: boolean;
 +  // Explicit --diff / --no-diff; the TOML configuration decides otherwise.
 +  private _diff: boolean | undefined;
++  private _actsOnPage: boolean;
 +  readonly atmlConfigPath: string | undefined;
 +  readonly workspace: string;
    readonly toolName: string;
    readonly toolArgs: Record<string, any>;
    private _clientWorkspace: string;
-@@ -68,12 +77,20 @@ export class Response {
+@@ -68,12 +80,21 @@ export class Response {
    private _raw: boolean;
    private _json: boolean;
    private _writtenFiles = new Set<string>();
@@ -730,7 +788,7 @@ index 9a8a99f51..ba652ba6a 100644
 +  private _chainSnapshot: 'intermediate' | 'final' | undefined;
  
 -  constructor(context: Context, toolName: string, toolArgs: Record<string, any>, options?: { relativeTo?: string, raw?: boolean, json?: boolean }) {
-+  constructor(context: Context, toolName: string, toolArgs: Record<string, any>, options?: { relativeTo?: string, raw?: boolean, json?: boolean, format?: 'atml' | 'yaml', inline?: boolean, diff?: boolean, atmlConfig?: string, chainSnapshot?: 'intermediate' | 'final' }) {
++  constructor(context: Context, toolName: string, toolArgs: Record<string, any>, options?: { relativeTo?: string, raw?: boolean, json?: boolean, format?: 'atml' | 'yaml', inline?: boolean, diff?: boolean, actsOnPage?: boolean, atmlConfig?: string, chainSnapshot?: 'intermediate' | 'final' }) {
      this._context = context;
      this.toolName = toolName;
      this.toolArgs = toolArgs;
@@ -739,12 +797,13 @@ index 9a8a99f51..ba652ba6a 100644
 +    this.snapshotFormat = options?.format || 'yaml';
 +    this.snapshotInline = !!options?.inline;
 +    this._diff = options?.diff;
++    this._actsOnPage = !!options?.actsOnPage;
 +    this.atmlConfigPath = options?.atmlConfig;
 +    this._chainSnapshot = options?.chainSnapshot;
      this._json = options?.json ?? false;
      this._raw = this._json || (options?.raw ?? false);
    }
-@@ -83,7 +100,7 @@ export class Response {
+@@ -83,7 +104,7 @@ export class Response {
        return path.resolve(fileName);
      const rel = path.relative(this._clientWorkspace, fileName);
      // Prefix bare filenames with `./` so they're not mistaken for living in
@@ -753,7 +812,7 @@ index 9a8a99f51..ba652ba6a 100644
      if (path.dirname(rel) === '.' && !rel.startsWith('.'))
        return './' + rel;
      return rel;
-@@ -93,6 +110,8 @@ export class Response {
+@@ -93,6 +114,8 @@ export class Response {
      let fileName: string;
      if (template.suggestedFilename)
        fileName = await this.resolveClientFilename(template.suggestedFilename);
@@ -762,7 +821,7 @@ index 9a8a99f51..ba652ba6a 100644
      else
        fileName = await this._context.outputFile(template, { origin: 'llm' });
      await fs.promises.mkdir(path.dirname(fileName), { recursive: true });
-@@ -101,6 +120,14 @@ export class Response {
+@@ -101,6 +124,14 @@ export class Response {
      return { fileName, relativeName, printableLink };
    }
  
@@ -777,7 +836,7 @@ index 9a8a99f51..ba652ba6a 100644
    async resolveClientFilename(filename: string): Promise<string> {
      return await this._context.workspaceFile(filename, this._clientWorkspace);
    }
-@@ -161,18 +188,19 @@ export class Response {
+@@ -161,18 +192,19 @@ export class Response {
      this._includeSnapshotBoxes = this._context.config.snapshot?.boxes;
    }
  
@@ -799,7 +858,7 @@ index 9a8a99f51..ba652ba6a 100644
      const sections = this._raw ? allSections.filter(section => rawSections.includes(section.title as typeof rawSections[number])) : allSections;
  
      const isError = sections.some(section => section.isError);
-@@ -198,6 +226,21 @@ export class Response {
+@@ -198,6 +230,21 @@ export class Response {
          }
        }
        serializedText = JSON.stringify(payload, null, 2);
@@ -821,7 +880,7 @@ index 9a8a99f51..ba652ba6a 100644
      } else {
        const text: string[] = [];
        for (const section of sections) {
-@@ -233,6 +276,30 @@ export class Response {
+@@ -233,6 +280,38 @@ export class Response {
      };
    }
  
@@ -833,13 +892,14 @@ index 9a8a99f51..ba652ba6a 100644
 +      this._includeSnapshotRoot ? this.toolArgs.target : null, this._includeSnapshotDepth ?? null,
 +      !!this._includeSnapshotBoxes, !!this._includeSnapshotUrls, this.atmlConfigPath ?? null,
 +    ]);
-+    const changes = this._context.currentTabOrDie().atml.changes(scope, capture);
++    const previous = this._context.currentTabOrDie().atml.show(scope, capture);
 +    const byDefault = this._diff === undefined;
 +    if (this.snapshotInline || !(this._diff ?? (capture.diff && !explicit)))
 +      return;
-+    if (changes === 'new')
++    if (!previous)
 +      return byDefault ? undefined : ['No earlier snapshot of this document to compare with. Read the full snapshot.'];
-+    if (changes === 'extensive')
++    const changes = diffAtml(previous.text, capture.text);
++    if (!changes)
 +      return ['Most of the page changed. Read the full snapshot.'];
 +    if (!changes.length)
 +      return ['No changes since the previous snapshot.'];
@@ -849,10 +909,17 @@ index 9a8a99f51..ba652ba6a 100644
 +    return changes;
 +  }
 +
++  // With `diff = true`, an action prints its changes as if --diff was passed,
++  // even when it normally does not request a snapshot (e.g. fill).
++  private _diffsByDefault(): boolean {
++    return this._diff === undefined && this._actsOnPage && this.snapshotFormat === 'atml' && !this.snapshotInline &&
++      loadAtmlConfig(this.workspace, this.atmlConfigPath).diff;
++  }
++
    private async _enforceOutputBudget(): Promise<void> {
      const maxSize = this._context.config.outputMaxSize;
      if (!maxSize)
-@@ -281,16 +348,23 @@ export class Response {
+@@ -281,16 +360,23 @@ export class Response {
      // Code
      const codegen = this._context.config.codegen ?? 'typescript';
      if (codegen !== 'none' && this._code.length) {
@@ -866,7 +933,7 @@ index 9a8a99f51..ba652ba6a 100644
  
 +    // Chains refresh aliases at each step and end with the current page even
 +    // when an action (e.g. Tab) normally does not request a snapshot.
-+    if ((this._chainSnapshot || this._diff) && this._includeSnapshot === 'none' && this._context.currentTab())
++    if (this._includeSnapshot === 'none' && this._context.currentTab() && (this._chainSnapshot || this._diff || this._diffsByDefault()))
 +      this.setIncludeSnapshot();
 +
      // Render tab titles upon changes or when more than one tab.
@@ -880,7 +947,7 @@ index 9a8a99f51..ba652ba6a 100644
      const tabHeaders = await Promise.all(this._context.tabs().map(tab => tab.headerSnapshot()));
      if (this._includeSnapshot !== 'none' || tabHeaders.some(header => header.changed)) {
        if (tabHeaders.length !== 1)
-@@ -303,7 +377,9 @@ export class Response {
+@@ -303,7 +389,9 @@ export class Response {
        addSection('Modal state', renderModalStates(this._context.config, tabSnapshot.modalStates));
  
      // Handle tab snapshot and WebMCP tools.
@@ -891,7 +958,7 @@ index 9a8a99f51..ba652ba6a 100644
        const webmcpListing = this._context.currentTab()?.webmcpTools();
        if (!snapshotToFile && tabSnapshot.ariaSnapshotJSON !== undefined) {
          if (webmcpListing?.tools.length)
-@@ -314,13 +390,22 @@ export class Response {
+@@ -314,13 +402,22 @@ export class Response {
          if (webmcpListing?.tools.length)
            ariaSnapshot = renderWebMCPToolsYaml(webmcpListing).join('\n') + '\n\n' + ariaSnapshot;
          if (snapshotToFile) {
@@ -1046,7 +1113,7 @@ index cda3d0fa6..dd34957f0 100644
    drag,
    hover,
 diff --git a/packages/playwright-core/src/tools/backend/tab.ts b/packages/playwright-core/src/tools/backend/tab.ts
-index da326c272..ed9ce4a11 100644
+index da326c272..34f34a29f 100644
 --- a/packages/playwright-core/src/tools/backend/tab.ts
 +++ b/packages/playwright-core/src/tools/backend/tab.ts
 @@ -15,6 +15,8 @@
@@ -1054,7 +1121,7 @@ index da326c272..ed9ce4a11 100644
  
  import { EventEmitter } from 'events';
 +import { AtmlSession } from './atml/session';
-+import { isPasswordField, holdsPasswordFocus } from './atml/secrets';
++import { fillsPasswordField, holdsPasswordFocus } from './atml/secrets';
  import debug from 'debug';
  import { asLocator } from '@isomorphic/locatorGenerators';
  import { locatorOrSelectorAsSelector } from '@isomorphic/locatorParser';
@@ -1174,7 +1241,7 @@ index da326c272..ed9ce4a11 100644
 +    if (this._javaScriptBlocked())
 +      return true;
 +    if (locator)
-+      return await locator.evaluate(isPasswordField, undefined, this.actionTimeoutOptions).catch(() => true);
++      return await locator.evaluate(fillsPasswordField, undefined, { ...this.actionTimeoutOptions, world: 'utility' }).catch(() => true);
 +    return await holdsPasswordFocus(this.page.mainFrame()).catch(() => true);
 +  }
 +

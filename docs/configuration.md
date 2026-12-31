@@ -27,7 +27,8 @@ distinct integer priorities. Each iframe uses its own URL. Rules reload on each
 snapshot. Filters affect output only. Invalid configurations and selectors fail
 explicitly.
 
-`diff = true` prints the [changes](usage.md#changes-only) after each action.
+`diff = true` prints the [changes](usage.md#changes-only) after each command that
+acts on the page, as if `--diff` was passed.
 
 `keep_attrs` still extends the defaults. Extraction matches original DOM names
 before shortening `aria-*`; rendering matches the shortened names. For an ARIA

@@ -1,5 +1,4 @@
 import { loadAtmlConfig, resolveAtmlConfig } from './config';
-import { diffAtml } from './diff';
 import type { AtmlNode, DomOptions } from './dom';
 import { renderAtml } from './render';
 import type * as playwright from '../../../..';
@@ -11,7 +10,7 @@ type Bridge = {
   extract(root: Element, options: DomOptions): string;
 };
 export type CaptureOptions = { root?: playwright.Locator; depth?: number; boxes?: boolean; urls?: boolean; configPath?: string };
-export type AtmlCapture = { text: string; documentId: string; diff: boolean };
+export type AtmlCapture = { text: string; frame: playwright.Frame; documentId: string; diff: boolean };
 const safeName = (value: string) => !!value && !/[\s"'`\\\[\]<>]/u.test(value);
 // Purely numeric names belong exclusively to DOM-identity aliases.
 const safeAlias = (value: string) => safeName(value) && !/^\d+$/.test(value);
@@ -50,17 +49,17 @@ export class AtmlSession {
     return locator;
   }
 
-  // Records a snapshot as shown and compares it with the previous one of the
-  // same scope. 'new' means that there is no earlier snapshot of this document.
-  changes(scope: string, capture: AtmlCapture): 'new' | 'extensive' | string[] {
+  // Records a snapshot as shown. Returns the previous one of the same scope and
+  // document, if any, to compare with.
+  show(scope: string, capture: AtmlCapture): AtmlCapture | undefined {
     const previous = this._shown.get(scope);
-    // Snapshots of a replaced document are useless, whatever their scope.
+    // Snapshots of a replaced document are useless, whatever their scope. Those
+    // of other frames remain valid: each frame has its own document.
     for (const [key, shown] of this._shown) {
-      if (shown.documentId !== capture.documentId) this._shown.delete(key);
+      if (shown.frame.isDetached() || (shown.frame === capture.frame && shown.documentId !== capture.documentId)) this._shown.delete(key);
     }
     this._shown.set(scope, capture);
-    if (!previous || previous.documentId !== capture.documentId) return 'new';
-    return diffAtml(previous.text, capture.text) ?? 'extensive';
+    return previous?.documentId === capture.documentId ? previous : undefined;
   }
 
   async capture(cwd: string, { root, depth, boxes, urls, configPath }: CaptureOptions = {}): Promise<AtmlCapture> {
@@ -165,7 +164,7 @@ export class AtmlSession {
         if (ref !== entry.alias) this._named.set(ref, entry);
       }
     }
-    return { text: renderAtml(tree, refs, depth, { testIdAttribute: this._testIdAttribute, keepTags, keepAttrs }), documentId: rootDocumentId, diff: config.diff };
+    return { text: renderAtml(tree, refs, depth, { testIdAttribute: this._testIdAttribute, keepTags, keepAttrs }), frame: rootFrame, documentId: rootDocumentId, diff: config.diff };
   }
 
   // Drop identities whose frame is detached or whose document was replaced in

@@ -36,6 +36,36 @@ test('passwords stay out of code logs and native snapshots', async ({ cli }) => 
   expect(written).not.toContain("press('Z')");
 });
 
+test('fill through a label masks the password of its field', async ({ cli }) => {
+  await cli.open(`<label id="pwLabel" for="pw">Password</label><input id="pw" type="password">
+    <label>Wrapping <b id="inner">secret</b><input id="wrapped" type="password"></label>
+    <label id="userLabel" for="user">User</label><input id="user">`);
+  await cli.run('fill', 'default', "getByText('Password')", 'S3cret-label');
+  await cli.run('fill', 'default', '#inner', 'S3cret-inner', '--submit');
+  await cli.run('fill', 'default', ':userLabel', 'visible-user');
+  expect(await cli.run('eval', 'default', '[...document.querySelectorAll("input")].map(e => e.value).join()', '--raw')).toBe('"S3cret-label,S3cret-inner,visible-user"');
+  const written = logs(cli.cwd);
+  expect(written).not.toContain('S3cret');
+  expect(written.match(/fill\('\*{4}'\)/g)).toHaveLength(2);
+  expect(written).toContain("fill('visible-user')");
+});
+
+test('every key that types a character is masked in a password field', async ({ cli }) => {
+  await cli.open('<input id="pw" type="password"><input id="user">');
+  const typed = ['KeyA', 'Digit1', 'Shift+KeyB', 'Shift+Digit2', 'NumpadAdd', 'Space', 'c+d', 'Shift++'];
+  const silent = ['ArrowLeft', 'End', 'Shift+Tab', 'Control+KeyC'];
+  await cli.run('focus', 'default', ':pw', ...typed.flatMap(key => ['--then', 'press', key]), '--then', 'keydown', 'KeyE', '--then', 'keyup', 'KeyE');
+  expect(await cli.run('eval', 'default', 'document.querySelector("#pw").value', '--raw')).toBe('"a1B@+ cd+e"');
+  for (const key of silent) await cli.run('focus', 'default', ':pw', '--then', 'press', key);
+  const written = logs(cli.cwd);
+  for (const key of typed) expect(written).not.toContain(`press('${key}')`);
+  expect(written).not.toContain('KeyE');
+  expect(written.match(/press\('\*{4}'\)/g)).toHaveLength(typed.length);
+  for (const key of silent) expect(written).toContain(`press('${key}')`);
+  await cli.run('focus', 'default', ':user', '--then', 'press', 'KeyA');
+  expect(logs(cli.cwd)).toContain("press('KeyA')");
+});
+
 test('names of elements that contain a password field do not reveal it', async ({ cli }) => {
   await cli.open(`<div id="box" role="button" onclick="void 0"><input id="pw" type="password"></div>
     <div id="visible" role="button" onclick="void 0"><input id="shown" type="text" autocomplete="new-password"></div>
@@ -86,6 +116,22 @@ test('icon-only controls show their accessible name', async ({ cli }) => {
   expect(snapshot).toContain(':named input\n');
   expect(snapshot).toContain(':hint input tooltip placeholder=Search\n');
   expect(snapshot).toContain(':aria a label=Home');
+});
+
+test('names leave out the content that remove_selectors removes', async ({ cli }) => {
+  cli.configure('[atml]\nremove_selectors = [".omit", ".omit-too"]\n');
+  await cli.open(`<button id="only"><span class="omit">Filtered</span></button>
+    <button id="icon"><svg><title>Delete</title></svg><span class="omit-too">Filtered</span></button>
+    <div class="omit"><span id="caption">Filtered</span></div><button id="labelled" aria-labelledby="caption"><i></i></button>
+    <div id="box" role="button" onclick="void 0" aria-labelledby="text"></div><div id="text" role="textbox">Kept <span class="omit">Filtered</span></div>
+    <span id="hint" hidden>Kept hint</span><button id="hinted" aria-labelledby="hint"><i></i></button>`);
+  const snapshot = await cli.run('snapshot', 'default', '--inline');
+  expect(snapshot).not.toContain('Filtered');
+  expect(snapshot).toContain(':only button\n');
+  expect(snapshot).toContain(':icon button label=Delete\n');
+  expect(snapshot).toContain(':labelled button labelledby=caption\n');
+  expect(snapshot).toMatch(/:box .*label=Kept /);
+  expect(snapshot).toContain(':hinted button label="Kept hint"');
 });
 
 test('visible descendants of hidden elements are kept without the hidden text', async ({ cli }) => {
@@ -189,6 +235,20 @@ test('--diff prints the changes since the previous snapshot of the document', as
   expect((await cli.result('snapshot', 'default', '--diff', '--format=yaml')).error).toContain('requires the atml format');
 });
 
+test('--diff keeps the history of the page and of its iframes apart', async ({ cli }) => {
+  const frame = cli.url('<main id="inside"><button id="count" onclick="this.textContent=Number(this.textContent)+1">0</button></main>');
+  await cli.open(`<h1>Page</h1><iframe id="frame" src="${frame}"></iframe>`);
+  await cli.run('snapshot', 'default');
+  expect(changes(await cli.run('snapshot', 'default', ':count', '--diff'))).toContain('No earlier snapshot');
+  expect(changes(await cli.run('snapshot', 'default', '--diff'))).toBe('No changes since the previous snapshot.');
+  expect(changes(await cli.run('click', 'default', ':count', '--diff'))).toContain('+   :count button : 1');
+  expect(changes(await cli.run('snapshot', 'default', ':count', '--diff'))).toBe('- :count button : 0\n+ :count button : 1');
+  // A new document in the frame ends the history of the frame only.
+  await cli.run('eval', 'default', 'new Promise(done => { const frame = document.querySelector("#frame"); frame.onload = () => done(1); frame.src = frame.src; })');
+  expect(changes(await cli.run('snapshot', 'default', '--diff'))).toContain('+   :count button : 0');
+  expect(changes(await cli.run('snapshot', 'default', ':count', '--diff'))).toContain('No earlier snapshot');
+});
+
 test('--diff shows only the dialog that an application opens next to its root', async ({ cli }) => {
   const rows = Array.from({ length: 40 }, (_, i) => `<li><a href="/${i}">Item number ${i}</a> <span>price ${i} euros</span><button>Add</button></li>`).join('');
   await cli.open(`<div id="root"><h1>Shop</h1><ul>${rows}</ul><button id="open" onclick="const dialog=document.createElement('div');
@@ -206,6 +266,22 @@ test('atml.diff enables changes for actions and --no-diff disables them', async 
   expect(await cli.run('click', 'default', ':count', '--inline')).not.toContain('### Changes');
   expect(await cli.run('snapshot', 'default')).not.toContain('### Changes');
   expect(changes(await cli.run('click', 'default', ':count'))).toBe('- :count button : 3\n+ :count button : 4');
+});
+
+test('atml.diff gives the results of --diff for actions without a snapshot', async ({ cli }) => {
+  cli.configure('[atml]\ndiff = true\n');
+  await cli.open('<input id="name"><button id="ask" onclick="this.textContent=confirm()">Ask</button>');
+  const filled = await cli.run('fill', 'default', ':name', 'Ann');
+  expect(filled).toMatch(/^ok\n.*\.atml\n### Changes\n/);
+  expect(changes(filled)).toBe('- :name input\n+ :name input value=Ann');
+  expect(changes(await cli.run('press', 'default', 'Backspace'))).toBe('- :name input value=Ann\n+ :name input value=An');
+  await cli.run('click', 'default', ':ask');
+  expect(changes(await cli.run('dialog-accept', 'default'))).toBe('- :ask button : Ask\n+ :ask button : true');
+  expect(await cli.run('fill', 'default', ':name', 'Bob', '--no-diff')).toBe('ok');
+  expect(await cli.run('fill', 'default', ':name', 'Eve', '--inline')).not.toContain('### Snapshot');
+  // Commands that only read the page or change its storage are not actions.
+  expect(await cli.run('eval', 'default', '1 + 1', '--raw')).toBe('2');
+  expect(await cli.run('localstorage-set', 'default', 'a', 'b')).toBe('ok');
 });
 
 test('a blocked site is left to the user, without a command to allow it', async ({ cli }) => {

@@ -121,8 +121,11 @@ appears around them are unchanged. In a chain, the changes cover all the steps. 
 of a target (`snapshot default '#form'`) are compared with earlier snapshots of
 the same target.
 
-Set `diff = true` under `[atml]` to print changes after every action;
-`--no-diff` turns it off for one command. `--diff` applies to saved ATML
+Set `diff = true` under `[atml]` to print changes after every action (navigation,
+mouse, keyboard, form and dialog commands), including those that do not save a
+snapshot by default, such as `fill`. Nothing is printed when there is no earlier
+snapshot to compare with. `snapshot` and commands such as `eval` or `cookie-set`
+still need `--diff`. `--no-diff` turns it off for one command. `--diff` applies to saved ATML
 snapshots: it cannot be combined with `--inline` or `--format=yaml`.
 
 ## Passwords
