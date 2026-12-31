@@ -14,7 +14,10 @@ export function fillsPasswordField(element: Element): boolean {
   return (globalThis as any)[Symbol.for('browser.atml')].fillsPasswordField(element);
 }
 
-const watchTimeout = 1000;
+// Without an answer from the main frame, the text is masked. Firefox can take
+// more than two seconds to give it while the page replaces its iframes.
+const mainFrameTimeout = 5000;
+const childFrameTimeout = 1000;
 
 // Serialized into the utility world, like fillsPasswordField.
 function startWatch() {
@@ -63,8 +66,10 @@ function stopWatch(): { password: boolean, enteredFrame: boolean } | undefined {
  */
 export async function watchTyping(page: playwright.Page): Promise<() => Promise<boolean>> {
   const frames = page.frames();
-  const run = <T>(frame: playwright.Frame, callback: () => T) =>
-    frame.locator(':root').evaluate(callback, undefined, { timeout: watchTimeout, world: 'utility' });
+  const run = <T>(frame: playwright.Frame, callback: () => T) => {
+    const timeout = frame === page.mainFrame() ? mainFrameTimeout : childFrameTimeout;
+    return frame.locator(':root').evaluate(callback, undefined, { timeout, world: 'utility' });
+  };
   const started = await Promise.all(frames.map(frame => run(frame, startWatch).then(() => true, () => false)));
   return async () => {
     const results = await Promise.all(frames.map((frame, index) => started[index] ? run(frame, stopWatch).catch(() => undefined) : undefined));
