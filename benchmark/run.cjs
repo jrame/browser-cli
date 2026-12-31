@@ -57,14 +57,21 @@ function workspace(cli, origin) {
   }
   fs.writeFileSync(path.join(cwd, '.config/browser-cli/config.toml'), `[navigation]\nallowed_urls = ["${origin}/**"]\n`);
   const env = { ...process.env, NO_UPDATE_NOTIFIER: '1', PWTEST_DAEMON_SESSION_DIR: path.join(cwd, 'sessions') };
-  const run = async (args, check = true) => {
+  const run = async args => {
     const result = await execute(process.execPath, [cli.entry, ...cli.args(args)], { cwd, env });
-    if (check && result.code !== 0) throw new Error(`${cli.command} ${args.join(' ')}\n${result.output}${result.error}`);
+    if (result.code !== 0) throw new Error(`${cli.command} ${args.join(' ')}\n${result.output}${result.error}`);
     return result.output;
   };
   const dispose = async () => {
-    await run(['close'], false);
-    fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    // An agent chooses its own session names, so close all of this workspace.
+    await execute(process.execPath, [cli.entry, 'close-all'], { cwd, env });
+    // A browser that is still exiting can lock its files on Windows. That must
+    // not discard the results of the other runs.
+    try {
+      fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch (error) {
+      console.error(`Could not remove ${cwd}: ${error.message}`);
+    }
   };
   return { cwd, env, run, dispose };
 }
